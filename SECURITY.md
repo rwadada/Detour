@@ -140,6 +140,12 @@ released matters as much as its own code:
   check cannot run, so the update continues on Homebrew's sha256 check alone
   and says so — run `gh auth login` to have it verified. Any other failure of
   the check, including a network error, aborts the update (it is cheap to retry).
+- **The release workflow keeps dependency code away from publish rights.**
+  `npm ci` and the builds run in a job that can only read the repository;
+  the npm package and the release tarball are then published by separate
+  jobs that install nothing. npm publishes with Trusted Publishing (OIDC)
+  where it is configured for the package on npmjs.com, so no long-lived npm
+  token needs to be stored in the repository.
 - **GitHub Actions are pinned to commit SHAs**, and Dependabot keeps both
   those pins and the npm dependencies current (weekly).
 - **CodeQL** (`javascript-typescript`) runs on every pull request, on
