@@ -2,6 +2,11 @@ import { defineConfig } from 'steiger';
 import fsd from '@feature-sliced/steiger-plugin';
 
 /**
+ * Plain `.js`, not `.ts`: Steiger 0.10 loads a TypeScript config through
+ * `require()` of an ES module, which crashes on Node 22.12.0 (our
+ * `engines.node` floor and CI's pinned version) with "Cannot read
+ * properties of undefined (reading 'async')".
+ *
  * Enforces Feature-Sliced Design's layer/slice rules across `src/`
  * (app → widgets → features → entities → shared; see ARCHITECTURE.md at
  * the repo root). `pages`/`processes` are unused — this dashboard is a
