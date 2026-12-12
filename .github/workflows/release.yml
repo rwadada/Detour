@@ -16,6 +16,9 @@ on:
     tags:
       - "v*.*.*"
 
+# `id-token: write` is also what npm Trusted Publishing checks for: it matches
+# the *calling* workflow's file name, so npmjs.com needs a trusted publisher
+# for this file as well as for release-please.yml.
 permissions:
   contents: write
   id-token: write

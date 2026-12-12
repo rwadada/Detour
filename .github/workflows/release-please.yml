@@ -18,16 +18,17 @@ on:
     branches:
       - main
 
-permissions:
-  contents: write
-  issues: write
-  pull-requests: write
-  id-token: write
-  attestations: write
+# Granted per job below, so release-please itself never holds the OIDC
+# (`id-token`) or attestation permissions only the publish path needs.
+permissions: {}
 
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
@@ -38,6 +39,14 @@ jobs:
   build-and-publish:
     needs: release-please
     if: ${{ needs.release-please.outputs.release_created == 'true' }}
+    # The ceiling for build-and-publish-release.yml's jobs, which each narrow
+    # it further. `id-token: write` here is also what npm Trusted Publishing
+    # checks for: it matches this file (release-please.yml), the caller, not
+    # the reusable workflow.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/build-and-publish-release.yml
     with:
       tag: ${{ needs.release-please.outputs.tag_name }}
