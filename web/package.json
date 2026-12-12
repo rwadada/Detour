@@ -34,14 +34,14 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
-    "@feature-sliced/steiger-plugin": "^0.7.0",
+    "@feature-sliced/steiger-plugin": "^0.8.2",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.1.0",
     "autoprefixer": "^10.6.2",
     "postcss": "^8.5.32",
-    "steiger": "^0.6.0",
+    "steiger": "^0.10.0",
     "tailwindcss": "^4.1.16",
     "typescript": "^6.0.3",
     "vite": "^8.3.8",
