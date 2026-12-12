@@ -51,7 +51,7 @@ that slice (`import { useFocusStore } from '@/features/focus/model/store'` inste
 | features | `log-viewer` | Loading a saved HAR/JSON log file and viewing it without a running proxy (issue #19) |
 | features | `log-export` | Exporting the captured log as HAR 1.2 or Detour's native JSON (issue #19) |
 | entities | `exchange` | The captured-traffic list itself: data, selection, filtering |
-| entities | `proxy-error` | Proxy-level errors (connection resets, TLS failures, …) — captured, no UI surfaces them yet (see `steiger.config.ts`) |
+| entities | `proxy-error` | Proxy-level errors (connection resets, TLS failures, …) — captured, no UI surfaces them yet (see `steiger.config.js`) |
 | shared | `api` | `DashboardConnection` (the WebSocket to the proxy) and the wire protocol types |
 | shared | `ui` | Generic UI kit: `Button`, `Input`, `Select`, `Tabs`, `Badge`, `PillToggle` |
 | shared | `lib` | Generic helpers with no server/business knowledge: `RingBuffer`, `cn`, formatters, `theme`, popover dismissal |
@@ -129,7 +129,7 @@ either slice's own `ui/` needs the store (their UI is presentational, taking pro
 - **`features/focus`, `features/intercept-toggle`, `features/throttle`** each have exactly one
   current consumer (`widgets/header`), which Steiger's `fsd/insignificant-slice` rule flags by
   default (suggesting they be merged into Header). They're kept separate — and the rule silenced
-  for them in `steiger.config.ts` — because issues #24/#19 plan to relocate each independently
+  for them in `steiger.config.js` — because issues #24/#19 plan to relocate each independently
   (toolbar/sidebar/Settings panel); merging now would just have to be undone later.
 - **`entities/proxy-error`** has no consumer at all yet — `fsd/insignificant-slice` silenced there
   too. It mirrors `ProxyErrorEvent` messages the server already sends; no UI surfaces them yet
