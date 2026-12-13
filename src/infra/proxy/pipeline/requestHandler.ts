@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import { PROXY_AUTHORIZATION_HEADER } from '../../../domain/auth/proxyAuth';
-import { REDACTED } from '../../../domain/dump/dumpPolicy';
+import { REDACTED } from '../../../domain/exchange/redaction';
 import { BodyCapture } from '../../../domain/exchange/bodyCapture';
 import type { ExchangeRegistry } from '../../../domain/exchange/exchangeRegistry';
 import type { CapturedExchange } from '../../../domain/exchange/types';

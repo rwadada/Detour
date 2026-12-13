@@ -1,7 +1,7 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import type { CapturedExchange, CapturedWebSocketConnection } from '../exchange/types';
-import { formatExchangeDump, formatWebSocketDump, isDumpLevel, redactHeaders } from './dumpPolicy';
+import { formatExchangeDump, formatWebSocketDump, isDumpLevel } from './dumpPolicy';
 
 function baseExchange(overrides: Partial<CapturedExchange> = {}): CapturedExchange {
   return {
@@ -29,23 +29,6 @@ describe('isDumpLevel', () => {
   it('rejects anything else', () => {
     expect(isDumpLevel('verbose')).toBe(false);
     expect(isDumpLevel('')).toBe(false);
-  });
-});
-
-describe('redactHeaders', () => {
-  it('redacts a known sensitive header case-insensitively', () => {
-    expect(redactHeaders({ Authorization: 'Bearer secret' })).toEqual({ Authorization: '[REDACTED]' });
-    expect(redactHeaders({ 'set-cookie': ['a=1', 'b=2'] })).toEqual({ 'set-cookie': '[REDACTED]' });
-  });
-
-  it('leaves non-sensitive headers untouched', () => {
-    expect(redactHeaders({ 'content-type': 'application/json' })).toEqual({ 'content-type': 'application/json' });
-  });
-
-  it('does not mutate the input', () => {
-    const headers = { authorization: 'secret' };
-    redactHeaders(headers);
-    expect(headers.authorization).toBe('secret');
   });
 });
 
