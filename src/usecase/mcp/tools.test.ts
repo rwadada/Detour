@@ -41,7 +41,7 @@ function fakeApi(overrides: Partial<ControlApi> = {}): ControlApi {
     searchExchanges: async (params) => ({
       exchanges: [],
       hasMore: false,
-      ...(params.redacted ? { match: 'redacted' as const } : {}),
+      ...(params.redacted ? { matched: 'redacted' as const } : {}),
     }),
     getExchange: async (id) => {
       if (id === 'missing') throw new ControlApiError(404, 'No exchange with id "missing"');

@@ -51,7 +51,7 @@ export interface SummaryPage {
   exchanges: ExchangeSummary[];
   hasMore: boolean;
   /** `'redacted'` when the session honoured `match=redacted`; absent from one that matched what was captured. */
-  match?: 'redacted';
+  matched?: 'redacted';
   next?: { before: number; beforeId: string };
 }
 

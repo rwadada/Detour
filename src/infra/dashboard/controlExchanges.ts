@@ -7,7 +7,7 @@ import {
 } from '../../domain/exchange/exchangePage';
 import { toExchangeSummary, type ExchangeSummary } from '../../domain/exchange/exchangeSummary';
 import { compileFilterQuery, type FilterableExchange } from '../../domain/exchange/filterExpression';
-import { redactedFilterView } from '../../domain/exchange/redactedView';
+import { createRedactedFilterView } from '../../domain/exchange/redactedView';
 import { createFingerprint } from '../../domain/exchange/redaction';
 import type { CapturedExchange, FocusState, InterceptState, WireExchange } from '../../domain/exchange/types';
 import { toWireExchange } from '../../domain/exchange/wireExchange';
@@ -53,11 +53,12 @@ const HISTORY_BATCH = 200;
 /** A filter expression longer than this is not a search anyone typed. */
 const MAX_QUERY_CHARS = 2000;
 /**
- * The key `match=redacted` redacts under. Its markers never leave this
- * process — a search only says which exchanges matched — so it needn't be
- * the one `detour mcp` shows its markers under.
+ * What `match=redacted` matches against. Its markers never leave this process
+ * — a search only says which exchanges matched — so its key needn't be the one
+ * `detour mcp` shows markers under. One for the process, so a search re-run
+ * over the live backlog reuses the bodies and headers it has redacted.
  */
-const searchFingerprint = createFingerprint();
+const redactedView = createRedactedFilterView(createFingerprint());
 
 /** `GET /health`: liveness plus what a reader of captured traffic needs to know about this session. */
 export function healthBody(sources: ExchangeSources): Record<string, unknown> {
@@ -105,7 +106,7 @@ function oneOf<T extends string>(value: string | null, name: string, allowed: re
 }
 
 interface ListParams {
-  /** `match=redacted` was asked for: the filters read the exchange as `detour mcp` shows it with redaction on. */
+  /** `match=redacted` was asked for: the filters read the exchange as `detour mcp` shows it with redaction on (what is returned is not redacted). */
   redacted: boolean;
   predicate: (e: CapturedExchange) => boolean;
   since: number | undefined;
@@ -161,7 +162,7 @@ function parseListParams(query: URLSearchParams): ListParams {
   // With `match=redacted`, text is matched only against what redaction leaves of it, so a search can't be used to
   // test guesses at a redacted secret (`body:"sk-a"`, `header:authorization=Bearer x`, a token in the query).
   const redacted = oneOf(query.get('match'), 'match', ['raw', 'redacted'] as const) === 'redacted';
-  const textOf = (e: CapturedExchange): FilterableExchange => (redacted ? redactedFilterView(e, searchFingerprint) : e);
+  const textOf = (e: CapturedExchange): FilterableExchange => (redacted ? redactedView(e) : e);
   const readsText = urlContains !== undefined || (query.get('q') ?? '').trim() !== '';
   return {
     redacted,
@@ -219,7 +220,7 @@ export function listExchanges(
     let matched = sources.exchanges().filter(params.predicate);
     // The most recent `limit`, still oldest-first — what an assertion reads.
     if (params.limit !== undefined) matched = matched.slice(-params.limit);
-    return { exchanges: matched.map(shape), ...(params.redacted ? { match: 'redacted' } : {}) };
+    return { exchanges: matched.map(shape), ...(params.redacted ? { matched: 'redacted' } : {}) };
   }
   const limit = Math.min(params.limit ?? DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT);
   let page;
@@ -239,7 +240,7 @@ export function listExchanges(
   return {
     exchanges: page.items.map(shape),
     source: params.source,
-    ...(params.redacted ? { match: 'redacted' } : {}),
+    ...(params.redacted ? { matched: 'redacted' } : {}),
     hasMore: page.hasMore,
     ...(page.next ? { next: { before: page.next.startedAt, beforeId: page.next.id } } : {}),
   };

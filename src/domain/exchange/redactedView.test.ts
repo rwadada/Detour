@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compileFilterQuery } from './filterExpression';
-import { redactedBodyText, redactedFilterView, redactedHeaders } from './redactedView';
+import { createRedactedFilterView, redactedBodyText, redactedHeaders } from './redactedView';
 import { createFingerprint, redactedMarker } from './redaction';
 import type { CapturedExchange } from './types';
 
@@ -45,7 +45,7 @@ describe('redactedBodyText', () => {
   });
 });
 
-describe('redactedFilterView', () => {
+describe('createRedactedFilterView', () => {
   it('shows a filter the exchange as redaction leaves it', () => {
     const e = exchange({
       requestBody: Buffer.from('{"password":"hunter2","user":"ann"}'),
@@ -53,7 +53,7 @@ describe('redactedFilterView', () => {
       responseHeaders: { 'content-type': 'text/html' },
       responseBody: Buffer.from('<p>secret page</p>'),
     });
-    const view = redactedFilterView(e, fp);
+    const view = createRedactedFilterView(fp)(e);
     const matches = (q: string) => compileFilterQuery(q)(view);
     expect(view.url).toBe(`https://api.test/cb?code=${redactedMarker('c0de', fp)}&page=1`);
     expect(matches('url:page=1')).toBe(true);
@@ -65,7 +65,7 @@ describe('redactedFilterView', () => {
     expect(matches('type:html method:POST status:200 host:api.test')).toBe(true);
   });
 
-  it('decodes and redacts a body only when a term reads it, and only once', () => {
+  it('redacts headers and bodies only when a term reads them, and each one only once per view maker', () => {
     let reads = 0;
     const body = Buffer.from('{"a":1}');
     const e = exchange({ responseHeaders: { 'content-type': 'application/json' } });
@@ -75,12 +75,30 @@ describe('redactedFilterView', () => {
         return body;
       },
     });
-    const view = redactedFilterView(e, fp);
-    expect(compileFilterQuery('status:200')(view)).toBe(true);
+    const viewOf = createRedactedFilterView(fp);
+    expect(compileFilterQuery('status:200')(viewOf(e))).toBe(true);
     expect(reads).toBe(0);
+    const view = viewOf(e);
     expect(compileFilterQuery('resbody:"a"')(view)).toBe(true);
-    expect(compileFilterQuery('body:1')(view)).toBe(true);
-    expect(reads).toBe(1);
+    expect(compileFilterQuery('body:1')(viewOf(e))).toBe(true);
     expect(view.requestBody).toBeUndefined();
+    expect(viewOf(e).requestHeaders).toBe(view.requestHeaders);
+    expect(viewOf(e).responseBody).toBe(view.responseBody);
+    // A body or headers set later (the response arriving) are read afresh.
+    const later = exchange();
+    const before = viewOf(later).responseHeaders;
+    later.responseHeaders = { 'content-type': 'text/plain', 'set-cookie': ['sid=1'] };
+    expect(viewOf(later).responseHeaders).not.toBe(before);
+    expect(compileFilterQuery('resheader:set-cookie=sid=1')(viewOf(later))).toBe(false);
+    expect(compileFilterQuery('resheader:set-cookie=sid')(viewOf(later))).toBe(true);
+  });
+
+  it('leaves a binary body empty, so no body term matches it', () => {
+    const e = exchange({
+      responseHeaders: { 'content-type': 'application/octet-stream' },
+      responseBody: Buffer.from([0, 1, 2, 0xff, 0]),
+    });
+    expect(compileFilterQuery('resbody:\u0001')(createRedactedFilterView(fp)(e))).toBe(false);
+    expect(compileFilterQuery('-resbody:x')(createRedactedFilterView(fp)(e))).toBe(true);
   });
 });

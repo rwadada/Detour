@@ -480,9 +480,9 @@ describe('control API (issue #212)', () => {
         expect(await find('reqbody:hunter', 'raw')).toEqual(['s']);
         expect(ids(await call('GET', `/exchanges?order=newest&q=${encodeURIComponent('url:abc1')}`))).toEqual(['s']);
         // It says it matched redacted text, so detour mcp can tell an older session that ignored the parameter.
-        expect((await call('GET', '/exchanges?order=newest&match=redacted')).json.match).toBe('redacted');
-        expect((await call('GET', '/exchanges?match=redacted')).json.match).toBe('redacted');
-        expect((await call('GET', '/exchanges?order=newest')).json.match).toBeUndefined();
+        expect((await call('GET', '/exchanges?order=newest&match=redacted')).json.matched).toBe('redacted');
+        expect((await call('GET', '/exchanges?match=redacted')).json.matched).toBe('redacted');
+        expect((await call('GET', '/exchanges?order=newest')).json.matched).toBeUndefined();
         expect((await call('GET', '/exchanges?match=sometimes')).status).toBe(400);
       });
 

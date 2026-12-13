@@ -67,8 +67,8 @@ const TOOLS: ToolDefinition[] = [
       'Keys: url host method status type header reqheader resheader body reqbody resbody duration size process rule proto. ' +
       'Examples: `status:5xx`, `host:api.example.com -method:OPTIONS`, `duration:>1000`, `header:authorization`, ' +
       '`resbody:"error_code"`, `size:>1mb`. Text without a key matches the URL. Pass `nextCursor` back as `cursor` for older results. ' +
-      'With redaction on (the default), terms match the exchange as get_exchange shows it: a redacted value matches only its marker, ' +
-      'and a withheld body matches no body term.',
+      'With redaction on (the default), terms match the exchange as redaction leaves it: a redacted value matches neither its value nor its `fp`, ' +
+      'and a withheld, binary or gRPC body matches no body term.',
     inputSchema: {
       type: 'object',
       properties: {

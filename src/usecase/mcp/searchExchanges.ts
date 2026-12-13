@@ -75,7 +75,7 @@ export class UnredactedSearchError extends Error {
   override readonly name = 'UnredactedSearchError';
   constructor() {
     super(
-      'The running Detour session matched the search against unredacted traffic (it predates `match=redacted`), so its results are not returned — update Detour and restart it, or start detour mcp with --no-redact',
+      'The running Detour session matched the search against unredacted traffic (it is older than this detour mcp), so its results are not returned. Update Detour and restart it.',
     );
   }
 }
@@ -84,7 +84,7 @@ async function page(api: ControlApi, search: ExchangeSearch) {
   const { source } = search;
   const result = await api.searchExchanges(search);
   // A session that ignores `match=redacted` matched raw text, and which exchanges matched would give secrets away.
-  if (search.redacted && result.match !== 'redacted') throw new UnredactedSearchError();
+  if (search.redacted && result.matched !== 'redacted') throw new UnredactedSearchError();
   const next = result.next
     ? encodeCursor({ source, before: result.next.before, beforeId: result.next.beforeId })
     : undefined;

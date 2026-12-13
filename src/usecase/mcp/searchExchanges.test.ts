@@ -58,7 +58,7 @@ function fakeApi(live: ExchangeSummary[], history: ExchangeSummary[] | undefined
       return {
         exchanges: page.items,
         hasMore: page.hasMore,
-        ...(params.redacted ? { match: 'redacted' as const } : {}),
+        ...(params.redacted ? { matched: 'redacted' as const } : {}),
         ...(page.next ? { next: { before: page.next.startedAt, beforeId: page.next.id } } : {}),
       };
     },
@@ -181,7 +181,7 @@ describe('searchExchanges', () => {
     const { api } = fakeApi([summary('l1', 100)], undefined);
     const older = {
       ...api,
-      searchExchanges: async (p: ExchangeSearch) => ({ ...(await api.searchExchanges(p)), match: undefined }),
+      searchExchanges: async (p: ExchangeSearch) => ({ ...(await api.searchExchanges(p)), matched: undefined }),
     };
     await expect(searchExchanges(older, { query: 'body:x' }, view)).rejects.toBeInstanceOf(UnredactedSearchError);
   });

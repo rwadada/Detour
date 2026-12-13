@@ -59,51 +59,60 @@ export function redactedBodyText(
   return { kind: decoded.kind, withheld: true };
 }
 
-/** A body as a search sees it with redaction on: its redacted text, and nothing at all when it is withheld or not text. */
-function searchableBody(
-  bytes: Buffer | undefined,
-  headers: Readonly<IncomingHttpHeaders> | undefined,
-  fingerprint: Fingerprint,
-): Uint8Array | undefined {
-  if (bytes === undefined) return undefined;
-  return Buffer.from(redactedBodyText(bytes, headers, fingerprint).text ?? '', 'utf8');
-}
-
 /**
- * The fields a filter expression reads, redacted as `detour mcp` shows them:
+ * A filter's view of exchanges, as `detour mcp` shows them with redaction on:
  * the URL's sensitive query values, credential headers and sensitive body
- * fields replaced by markers, and bodies it withholds left empty. Bodies are
- * decoded and redacted only when a term reads them (and then once).
+ * fields replaced by markers, and bodies it withholds — or can't show as text
+ * at all (binary, gRPC) — left empty, so no body term matches them. Headers
+ * and bodies are redacted only when a term reads them, and each headers
+ * object and captured body only once per view maker: a search re-run over the
+ * live backlog finds them done.
+ *
+ * The markers carry `fingerprint`'s `fp=`, which need not be the one an agent
+ * is shown, so a search can't be matched on an `fp` value.
  */
-export function redactedFilterView(exchange: CapturedExchange, fingerprint: Fingerprint): FilterableExchange {
-  const view: FilterableExchange = {
-    url: redactQuery(exchange.url, fingerprint),
-    host: exchange.host,
-    method: exchange.method,
-    protocol: exchange.protocol,
-    ...(exchange.statusCode !== undefined ? { statusCode: exchange.statusCode } : {}),
-    ...(exchange.passthrough !== undefined ? { passthrough: exchange.passthrough } : {}),
-    requestHeaders: redactedHeaders(exchange.requestHeaders, fingerprint),
-    ...(exchange.responseHeaders ? { responseHeaders: redactedHeaders(exchange.responseHeaders, fingerprint) } : {}),
-    responseBodySize: exchange.responseBodySize,
-    ...(exchange.durationMs !== undefined ? { durationMs: exchange.durationMs } : {}),
-    ...(exchange.clientProcess ? { clientProcess: exchange.clientProcess } : {}),
-    ...(exchange.ruleName !== undefined ? { ruleName: exchange.ruleName } : {}),
+export function createRedactedFilterView(fingerprint: Fingerprint): (exchange: CapturedExchange) => FilterableExchange {
+  const headerViews = new WeakMap<object, Record<string, string | string[] | undefined>>();
+  const bodyViews = new WeakMap<Buffer, Uint8Array>();
+  const headersOf = (headers: Readonly<IncomingHttpHeaders>) => {
+    let view = headerViews.get(headers);
+    if (view === undefined) {
+      view = redactedHeaders(headers, fingerprint);
+      headerViews.set(headers, view);
+    }
+    return view;
   };
-  const lazyBody = (bytes: () => Buffer | undefined, headers: Readonly<IncomingHttpHeaders> | undefined) => {
-    let done = false;
-    let text: Uint8Array | undefined;
-    return () => {
-      if (!done) {
-        text = searchableBody(bytes(), headers, fingerprint);
-        done = true;
-      }
-      return text;
-    };
+  const bodyOf = (bytes: Buffer | undefined, headers: Readonly<IncomingHttpHeaders> | undefined) => {
+    if (bytes === undefined) return undefined;
+    let view = bodyViews.get(bytes);
+    if (view === undefined) {
+      view = Buffer.from(redactedBodyText(bytes, headers, fingerprint).text ?? '', 'utf8');
+      bodyViews.set(bytes, view);
+    }
+    return view;
   };
-  Object.defineProperties(view, {
-    requestBody: { enumerable: true, get: lazyBody(() => exchange.requestBody, exchange.requestHeaders) },
-    responseBody: { enumerable: true, get: lazyBody(() => exchange.responseBody, exchange.responseHeaders) },
-  });
-  return view;
+  return (exchange) => {
+    const view = {
+      url: redactQuery(exchange.url, fingerprint),
+      host: exchange.host,
+      method: exchange.method,
+      protocol: exchange.protocol,
+      statusCode: exchange.statusCode,
+      passthrough: exchange.passthrough,
+      responseBodySize: exchange.responseBodySize,
+      durationMs: exchange.durationMs,
+      clientProcess: exchange.clientProcess,
+      ruleName: exchange.ruleName,
+    } as FilterableExchange;
+    Object.defineProperties(view, {
+      requestHeaders: { enumerable: true, get: () => headersOf(exchange.requestHeaders) },
+      responseHeaders: {
+        enumerable: true,
+        get: () => (exchange.responseHeaders ? headersOf(exchange.responseHeaders) : undefined),
+      },
+      requestBody: { enumerable: true, get: () => bodyOf(exchange.requestBody, exchange.requestHeaders) },
+      responseBody: { enumerable: true, get: () => bodyOf(exchange.responseBody, exchange.responseHeaders) },
+    });
+    return view;
+  };
 }
