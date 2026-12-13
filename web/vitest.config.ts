@@ -15,6 +15,9 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src'),
+      // Environment-neutral modules shared with the CLI package (see
+      // tsconfig.app.json's `paths` for which ones and why).
+      '@detour/domain': path.resolve(__dirname, '../src/domain'),
     },
   },
   test: {

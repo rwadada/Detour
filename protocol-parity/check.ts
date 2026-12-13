@@ -1,7 +1,7 @@
 /**
  * The dashboard WebSocket protocol is written twice: `src/domain/dashboard/protocol.ts` for the server
- * and `web/src/shared/api/protocol.ts` for the page (which cannot import from `src/`). Nothing used to
- * notice when one was edited without the other (issue #209). This file makes the type checker do it, via
+ * and `web/src/shared/api/protocol.ts` for the page (which cannot import the server's copy: it uses Node
+ * types). Nothing used to notice when one was edited without the other (issue #209). This file makes the type checker do it, via
  * `tsc -p tsconfig.protocol-parity.json` (part of `npm run typecheck`). It checks types only — nothing
  * here runs.
  *

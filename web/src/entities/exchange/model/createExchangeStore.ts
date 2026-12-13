@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { RingBuffer } from '@/shared/lib/ringBuffer';
 import type { CapturedExchange, DashboardConnection, ExchangeResponsePatch } from '@/shared/api';
-import { compileFilterQuery } from '../lib/filterExpression';
+import { compileFilterQuery } from '@detour/domain/exchange/filterExpression';
 
 /** Bounds memory by count alone — see `MAX_CAPTURE_MEMORY_BYTES` below for the byte cap that actually matters once bodies aren't trivial (issue #165): 5000 exchanges each carrying a couple of base64'd 256 KB bodies would be well over a gigabyte before this count is ever reached. */
 const MAX_EXCHANGES = 5000;

@@ -39,10 +39,10 @@ describe('formatRunStatus', () => {
   it('says the dashboard is disabled for a --headless foreground run, and shows its log file when there is one', () => {
     const lines = formatRunStatus(
       8080,
-      state({ dashboardPort: undefined, headless: true, detached: false, logFile: '/tmp/8080.log' }),
+      state({ dashboardPort: undefined, headless: true, detached: false, logFile: '/home/me/.detour/logs/8080.log' }),
     );
     expect(lines[0]).toBe('✔ detour is running on port 8080 (pid 4242, foreground)');
     expect(lines).toContain('  Dashboard → disabled (--headless)');
-    expect(lines.at(-1)).toBe('  Logs      → /tmp/8080.log');
+    expect(lines.at(-1)).toBe('  Logs      → /home/me/.detour/logs/8080.log');
   });
 });

@@ -1,5 +1,3 @@
-import type { CapturedExchange, HeaderMap } from '@/shared/api';
-
 /**
  * The search box's filter expression (issue #213): a small, mitmproxy-flavoured
  * language that sits on top of the original "URL contains" search.
@@ -26,9 +24,44 @@ import type { CapturedExchange, HeaderMap } from '@/shared/api';
  * suffix. `header:name` means "has this header", `header:name=text` "its
  * value contains text". Bodies are searched only as far as they were captured
  * (size-capped, and not at all while a body is still in flight).
+ *
+ * One copy, two consumers: the dashboard imports this file through its
+ * `@detour/domain/*` alias (web/vite.config.ts), and the server side will use
+ * it for the control API's `?q=` and the planned `detour mcp` search, so the
+ * same query means the same thing everywhere. That is why it imports nothing
+ * and touches no Node-only API (no `Buffer`, no `node:*`): it must type-check
+ * and run in the browser as well as in Node, and the dashboard's own
+ * type-check (which has no Node types) fails if it stops doing so.
  */
 
-export type ExchangePredicate = (exchange: CapturedExchange) => boolean;
+/**
+ * The fields a query can look at. Both exchange shapes satisfy it
+ * structurally: the server's `CapturedExchange` (bodies as raw `Buffer`s,
+ * which are `Uint8Array`s) and the wire/dashboard one (bodies as base64
+ * text, see `WireExchange`).
+ */
+export interface FilterableExchange {
+  url: string;
+  host: string;
+  method: string;
+  protocol: string;
+  statusCode?: number;
+  passthrough?: boolean;
+  requestHeaders: HeaderMap;
+  responseHeaders?: HeaderMap;
+  /** Raw bytes (server side) or base64 text (wire/dashboard side). */
+  requestBody?: Uint8Array | string;
+  /** Raw bytes (server side) or base64 text (wire/dashboard side). */
+  responseBody?: Uint8Array | string;
+  responseBodySize: number;
+  durationMs?: number;
+  clientProcess?: { name: string };
+  ruleName?: string;
+}
+
+type HeaderMap = Readonly<Record<string, string | string[] | undefined>>;
+
+export type ExchangePredicate = (exchange: FilterableExchange) => boolean;
 
 const KEYS = [
   'url',
@@ -143,12 +176,14 @@ function matchHeader(headers: HeaderMap | undefined, spec: string): boolean {
 }
 
 const decoder = new TextDecoder();
-/** Decoded bodies, so a list re-filtered on every keystroke doesn't re-decode base64 each time. */
-const decodedBodies = new WeakMap<CapturedExchange, { req?: string; res?: string }>();
+/** Decoded bodies, so a list re-filtered on every keystroke doesn't re-decode each time. */
+const decodedBodies = new WeakMap<FilterableExchange, { req?: string; res?: string }>();
 
-function decodeBase64(b64: string): string {
+/** UTF-8 text of a body given as raw bytes or as base64; `''` for base64 that doesn't decode. */
+function decodeBody(body: Uint8Array | string): string {
+  if (typeof body !== 'string') return decoder.decode(body);
   try {
-    const bin = atob(b64);
+    const bin = atob(body);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     return decoder.decode(bytes);
@@ -157,12 +192,12 @@ function decodeBase64(b64: string): string {
   }
 }
 
-function bodyText(exchange: CapturedExchange, side: 'req' | 'res'): string | undefined {
-  const b64 = side === 'req' ? exchange.requestBody : exchange.responseBody;
-  if (b64 === undefined) return undefined;
+function bodyText(exchange: FilterableExchange, side: 'req' | 'res'): string | undefined {
+  const body = side === 'req' ? exchange.requestBody : exchange.responseBody;
+  if (body === undefined) return undefined;
   const cache = decodedBodies.get(exchange) ?? {};
   decodedBodies.set(exchange, cache);
-  cache[side] ??= decodeBase64(b64);
+  cache[side] ??= decodeBody(body);
   return cache[side];
 }
 
@@ -235,7 +270,7 @@ function compileTerm(term: RawTerm): ExchangePredicate | null {
   if (term.key === null)
     return term.negated ? (e) => !includesCI(e.url, term.value) : (e) => includesCI(e.url, term.value);
   if (term.value === '' || /^[<>=]+$/.test(term.value)) return null; // still typing `key:` / `key:>`
-  const predicate = build(term.key, term.value) ?? ((e: CapturedExchange) => includesCI(e.url, term.raw));
+  const predicate = build(term.key, term.value) ?? ((e: FilterableExchange) => includesCI(e.url, term.raw));
   return term.negated ? (e) => !predicate(e) : predicate;
 }
 
@@ -262,6 +297,8 @@ let lastPredicate: ExchangePredicate = MATCH_ALL;
  * Compiles a search-box query into a predicate. The most recent query is
  * cached: the log table, counters and exports all re-filter the whole list
  * with the same query, and re-parsing it per exchange would be wasted work.
+ * (The cache is per process; on the server, a different query simply
+ * recompiles.)
  */
 export function compileFilterQuery(query: string): ExchangePredicate {
   if (query !== lastQuery) {
