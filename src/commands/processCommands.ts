@@ -1,6 +1,7 @@
 import type { Command } from 'commander';
 import { findLiveRunState } from '../infra/fs/runStateStore';
 import { stopInstance } from '../infra/process/stopInstance';
+import { formatRunStatus } from '../presentation/runStatus';
 import { parsePort } from './optionParsers';
 
 /** Shared by `detour status`/`detour stop` (issue #20) when nothing is tracked as running on `port`. */
@@ -23,17 +24,7 @@ export function registerProcessCommands(program: Command): void {
           reportNotRunning(port);
           return;
         }
-        console.log(
-          `✔ detour is running on port ${port} (pid ${state.pid}${state.detached ? ', detached' : ', foreground'})`,
-        );
-        console.log(`  Proxy     → http://localhost:${state.proxyPort}`);
-        console.log(
-          state.dashboardPort !== undefined
-            ? `  Dashboard → http://localhost:${state.dashboardPort}`
-            : '  Dashboard → disabled (--headless)',
-        );
-        console.log(`  Started   → ${new Date(state.startedAt).toISOString()}`);
-        if (state.logFile) console.log(`  Logs      → ${state.logFile}`);
+        for (const line of formatRunStatus(port, state)) console.log(line);
       } catch (err) {
         console.error(`✖ ${err instanceof Error ? err.message : String(err)}`);
         process.exitCode = 1;
