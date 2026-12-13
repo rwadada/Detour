@@ -10,6 +10,11 @@ describe('multipartBoundary', () => {
     expect(multipartBoundary('text/plain; boundary=x')).toBeUndefined();
     expect(multipartBoundary(undefined)).toBeUndefined();
   });
+
+  it('does not take a boundary= inside another quoted parameter', () => {
+    expect(multipartBoundary('multipart/related; type="text/x; boundary=evil"; boundary=good')).toBe('good');
+    expect(multipartBoundary('multipart/related; start; boundary=b')).toBe('b');
+  });
 });
 
 describe('parseMultipart / joinMultipart', () => {
@@ -56,5 +61,12 @@ describe('partHeaders / dispositionParam', () => {
     expect(dispositionParam(value, 'name')).toBe('a "b"');
     expect(dispositionParam(value, 'filename')).toBe('c.txt');
     expect(dispositionParam(value, 'size')).toBeUndefined();
+  });
+
+  it('reads parameters one after another, so a quoted value cannot pose as a parameter', () => {
+    const value = 'form-data; title="x; name=password"; name="note"';
+    expect(dispositionParam(value, 'name')).toBe('note');
+    expect(dispositionParam('form-data; title="a\\"; name=b"; name=c', 'name')).toBe('c');
+    expect(dispositionParam("form-data; name*=UTF-8''client%5Fsecret", 'name')).toBe('client_secret');
   });
 });

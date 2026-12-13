@@ -26,7 +26,7 @@ export interface ViewOptions {
 
 export interface BodyView {
   kind: BodyKind;
-  /** The decoded body (redacted, JSON pretty-printed); absent for binary and gRPC. */
+  /** The decoded body (redacted, JSON pretty-printed); absent for binary and gRPC, and when `withheld`. */
   text?: string;
   /** Bytes on the wire, however much of it was captured. */
   size: number;

@@ -102,11 +102,16 @@ export function mediaType(contentType: string): string {
   return contentType.split(';')[0]!.trim().toLowerCase();
 }
 
+/** Whether a media type (as `mediaType` gives it) is JSON: `application/json`, `+json` types, and newline-delimited JSON (`application/x-ndjson`, `application/jsonl`). */
+export function isJsonMediaType(type: string): boolean {
+  return /[/+](?:x-)?(?:nd)?json(?:l|-seq)?\b/.test(type);
+}
+
 function kindFromContentType(contentType: string | undefined): BodyKind | undefined {
   if (contentType === undefined) return undefined;
   const type = mediaType(contentType);
   if (type.startsWith('application/grpc')) return 'grpc';
-  if (/[/+]json\b/.test(type)) return 'json';
+  if (isJsonMediaType(type)) return 'json';
   if (isMultipartType(type)) return 'multipart';
   if (type.includes('application/x-www-form-urlencoded')) return 'form';
   if (type.startsWith('text/') || /[/+]xml\b|javascript|ecmascript|graphql|yaml/.test(type)) return 'text';

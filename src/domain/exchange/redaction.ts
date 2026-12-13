@@ -10,7 +10,7 @@ import {
   type MultipartPart,
   type MultipartPiece,
 } from './multipart';
-import { isBinaryPartPlaceholder, mediaType } from './bodyText';
+import { isBinaryPartPlaceholder, isJsonMediaType, mediaType } from './bodyText';
 
 /**
  * Hiding credentials in captured traffic before it leaves Detour's own
@@ -562,7 +562,9 @@ function redactPartBody(part: MultipartPart, fingerprint: Fingerprint): string {
   const type = header('content-type');
   if (name !== undefined && isSensitiveFieldName(name, 'param')) return redactedMarker(part.body, fingerprint);
   if (name !== undefined && !isFile && (type === undefined || mediaType(type) === 'text/plain')) {
-    return startsLikeJson(part.body) ? redactJsonOr(part.body, fingerprint, part.body) : part.body;
+    return startsLikeJson(part.body)
+      ? redactJsonOr(part.body, fingerprint, withheldMarker(part.body, fingerprint))
+      : part.body;
   }
   const inner = redactBody(part.body, type ?? 'application/octet-stream', fingerprint);
   return 'text' in inner ? inner.text : withheldMarker(part.body, fingerprint);
@@ -596,40 +598,95 @@ function redactMultipart(text: string, contentType: string, fingerprint: Fingerp
   return { text: joinMultipart(redacted) };
 }
 
-/** SSE fields that carry no payload: the event type, the event id, the reconnection delay. */
-const EVENT_STREAM_PLAIN_FIELDS: ReadonlySet<string> = new Set(['event', 'id', 'retry']);
+/** SSE fields that carry no payload: the event type and the reconnection delay. */
+const EVENT_STREAM_PLAIN_FIELDS: ReadonlySet<string> = new Set(['event', 'retry']);
 /** Every field an event stream has. */
-const EVENT_STREAM_FIELDS: ReadonlySet<string> = new Set([...EVENT_STREAM_PLAIN_FIELDS, 'data']);
+const EVENT_STREAM_FIELDS: ReadonlySet<string> = new Set([...EVENT_STREAM_PLAIN_FIELDS, 'id', 'data']);
 
-/** One line of a `text/event-stream` body (see `redactEventStream`). */
-function redactEventLine(line: string, fingerprint: Fingerprint): string {
+/** One line of an event stream split into its field name, the text up to its value (`data: `) and the value. */
+function eventField(line: string): { field: string; prefix: string; value: string } {
   const colon = line.indexOf(':');
-  // A field name alone (a field with an empty value), or a line of something that isn't an event stream at all.
-  if (colon === -1) return line === '' || EVENT_STREAM_FIELDS.has(line) ? line : withheldMarker(line, fingerprint);
-  const field = line.slice(0, colon);
+  if (colon === -1) return { field: line, prefix: line, value: '' };
   const prefix = line.slice(0, line[colon + 1] === ' ' ? colon + 2 : colon + 1);
-  const value = line.slice(prefix.length);
+  return { field: line.slice(0, colon), prefix, value: line.slice(prefix.length) };
+}
+
+function isDataLine(line: string): boolean {
+  return eventField(line).field === 'data';
+}
+
+/** Lines put back together with the line breaks that were between them. */
+function joinLines(lines: readonly string[], breaks: readonly string[]): string {
+  return lines.map((line, index) => (index === 0 ? line : `${breaks[index - 1]}${line}`)).join('');
+}
+
+/** One line that isn't `data:` (see `redactEventStream`). */
+function redactEventLine(line: string, fingerprint: Fingerprint): string {
+  const { field, prefix, value } = eventField(line);
+  // A field name alone (a field with an empty value), or a line of something that isn't an event stream at all.
+  if (line.indexOf(':') === -1)
+    return line === '' || EVENT_STREAM_FIELDS.has(line) ? line : withheldMarker(line, fingerprint);
   if (value === '' || EVENT_STREAM_PLAIN_FIELDS.has(field)) return line;
-  const withheld = withheldMarker(value, fingerprint);
-  if (field === 'data' && startsLikeJson(value)) return `${prefix}${redactJsonOr(value, fingerprint, withheld)}`;
-  return `${prefix}${withheld}`;
+  // A counter is the usual event id; anything else (a token, a cursor) may carry something.
+  if (field === 'id') return /^\d+$/.test(value) ? line : `${prefix}${redactedMarker(value, fingerprint)}`;
+  return `${prefix}${withheldMarker(value, fingerprint)}`;
 }
 
 /**
- * A `text/event-stream` body line by line: `data:` lines that hold JSON (the
- * usual case — streamed API responses) are redacted by the JSON rules;
- * `event:`, `id:` and `retry:` are kept; any other value (plain-text data,
- * comments) is withheld.
+ * The consecutive `data:` lines of one event. Their values joined by line
+ * breaks are the event's data, so JSON spread over several lines is read as
+ * one value: kept as it was when nothing in it is sensitive, written back
+ * (one `data:` line per line of the result) when something is redacted, and
+ * withheld line by line when it isn't JSON.
+ */
+function redactDataLines(lines: readonly string[], breaks: readonly string[], fingerprint: Fingerprint): string {
+  const fields = lines.map(eventField);
+  const data = fields.map((f) => f.value).join('\n');
+  if (data.trim() === '') return joinLines(lines, breaks);
+  const result: RedactedBody = startsLikeJson(data) ? redactJson(data, fingerprint) : { withheld: true };
+  if ('text' in result) {
+    if (result.text === data) return joinLines(lines, breaks);
+    const prefix = fields[0]!.prefix;
+    return result.text
+      .split('\n')
+      .map((line) => `${prefix}${line}`)
+      .join(breaks[0] ?? '\n');
+  }
+  return joinLines(
+    fields.map((f, index) => (f.value === '' ? lines[index]! : `${f.prefix}${withheldMarker(f.value, fingerprint)}`)),
+    breaks,
+  );
+}
+
+/**
+ * A `text/event-stream` body: the data of each event (its `data:` lines
+ * together) is redacted by the JSON rules when it is JSON — the usual case,
+ * streamed API responses — and withheld otherwise; `event:`, `retry:` and
+ * numeric `id:` values are kept, other ids are redacted; any other line
+ * (comments, text that isn't an event stream) is withheld.
  */
 function redactEventStream(text: string, fingerprint: Fingerprint): string {
-  return text
-    .split(/(\r\n|\r|\n)/)
-    .map((piece, index) => (index % 2 === 1 ? piece : redactEventLine(piece, fingerprint)))
-    .join('');
+  const pieces = text.split(/(\r\n|\r|\n)/);
+  const lines = pieces.filter((_, index) => index % 2 === 0);
+  const breaks = pieces.filter((_, index) => index % 2 === 1);
+  let out = '';
+  let index = 0;
+  while (index < lines.length) {
+    let end = index + 1;
+    if (isDataLine(lines[index]!)) {
+      while (end < lines.length && isDataLine(lines[end]!)) end++;
+      out += redactDataLines(lines.slice(index, end), breaks.slice(index, end - 1), fingerprint);
+    } else {
+      out += redactEventLine(lines[index]!, fingerprint);
+    }
+    out += breaks[end - 1] ?? '';
+    index = end;
+  }
+  return out;
 }
 
 function isJsonType(contentType: string | undefined, text: string): boolean {
-  if (contentType !== undefined) return /[/+]json\b/.test(mediaType(contentType));
+  if (contentType !== undefined) return isJsonMediaType(mediaType(contentType));
   return startsLikeJson(text);
 }
 

@@ -57,6 +57,7 @@ describe('decodeBody', () => {
       decodeBody(Buffer.from('<a/>'), { 'content-type': ['application/xml'] } as unknown as IncomingHttpHeaders).kind,
     ).toBe('text');
     expect(decodeBody(Buffer.from('hi'), { 'content-type': 'text/plain' }).kind).toBe('text');
+    expect(decodeBody(Buffer.from('{}\n{}\n'), { 'content-type': 'application/x-ndjson' }).kind).toBe('json');
     expect(decodeBody(Buffer.from([0, 0, 0, 0, 5]), { 'content-type': 'application/grpc+proto' })).toEqual({
       kind: 'grpc',
     });

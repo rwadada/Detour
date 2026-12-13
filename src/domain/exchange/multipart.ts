@@ -33,9 +33,50 @@ export type MultipartPiece = MultipartPart | MultipartFiller;
 /** The `boundary` parameter of a `multipart/*` Content-Type, quoted or not; `undefined` when it has none. */
 export function multipartBoundary(contentType: string | undefined): string | undefined {
   if (contentType === undefined || !/^\s*multipart\//i.test(contentType)) return undefined;
-  const match = /;\s*boundary\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s;]+))/i.exec(contentType);
-  const boundary = match?.[1]?.replace(/\\(.)/g, '$1') ?? match?.[2];
+  const boundary = headerParam(contentType, 'boundary');
   return boundary === undefined || boundary === '' ? undefined : boundary;
+}
+
+/**
+ * The parameters of a header value (`form-data; name="a"; filename=b`), read
+ * one after another from the first `;`, so text inside a quoted value
+ * (`title="x; name=y"`) is never taken for a parameter of its own. Names are
+ * lowercase; quoted values come unescaped.
+ */
+function headerParams(value: string): Array<[name: string, value: string]> {
+  const params: Array<[string, string]> = [];
+  const param = /;\s*([^\s=;"]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s;"]*))/y;
+  let index = nextSemicolon(value, 0);
+  while (index !== -1) {
+    param.lastIndex = index;
+    const match = param.exec(value);
+    if (match) {
+      params.push([match[1]!.toLowerCase(), match[2]?.replace(/\\(.)/g, '$1') ?? match[3]!]);
+      index = nextSemicolon(value, param.lastIndex);
+    } else {
+      // A parameter with no value: skip to the next `;` that isn't inside quotes.
+      index = nextSemicolon(value, index + 1);
+    }
+  }
+  return params;
+}
+
+/** The index of the next `;` at or after `from` outside a quoted string; -1 when there is none. */
+function nextSemicolon(value: string, from: number): number {
+  let quoted = false;
+  for (let i = from; i < value.length; i++) {
+    const ch = value[i];
+    if (quoted && ch === '\\') i++;
+    else if (ch === '"') quoted = !quoted;
+    else if (ch === ';' && !quoted) return i;
+  }
+  return -1;
+}
+
+/** The first parameter called `name` (case-insensitive) of a header value. */
+function headerParam(value: string, name: string): string | undefined {
+  const lower = name.toLowerCase();
+  return headerParams(value).find(([key]) => key === lower)?.[1];
 }
 
 /** Whether `contentType` names a multipart body. */
@@ -130,13 +171,6 @@ export function partHeaders(headers: string): PartHeader[] {
   return result;
 }
 
-function plainParam(disposition: string, param: string): string | undefined {
-  const match = new RegExp(`;\\s*${escapeRegExp(param)}\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|([^\\s;]+))`, 'i').exec(
-    disposition,
-  );
-  return match?.[1]?.replace(/\\(.)/g, '$1') ?? match?.[2];
-}
-
 /** `UTF-8''client%5Fsecret` (RFC 8187) → `client_secret`; the text after the language tag as it is when it doesn't decode. */
 function decodeExtendedValue(value: string): string {
   const encoded = value.slice(value.indexOf("'", value.indexOf("'") + 1) + 1);
@@ -153,8 +187,8 @@ function decodeExtendedValue(value: string): string {
  * there is.
  */
 export function dispositionParam(disposition: string, param: string): string | undefined {
-  const plain = plainParam(disposition, param);
+  const plain = headerParam(disposition, param);
   if (plain !== undefined) return plain;
-  const extended = plainParam(disposition, `${param}*`);
+  const extended = headerParam(disposition, `${param}*`);
   return extended === undefined ? undefined : decodeExtendedValue(extended);
 }

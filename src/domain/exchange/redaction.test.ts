@@ -369,6 +369,12 @@ describe('redactBody on multipart', () => {
     );
   });
 
+  it('withholds a field that starts like JSON but is not', () => {
+    expect(bodyText(`${field('note', '[INFO] Bearer abc')}--XyZ--`, type)).toBe(
+      `${field('note', withheld('[INFO] Bearer abc'))}--XyZ--`,
+    );
+  });
+
   it('applies the form rules to names, so code and key are secrets', () => {
     expect(bodyText(`${field('code', 'c0de')}${field('key', 'k')}--XyZ--`, type)).toBe(
       `${field('code', marker('c0de'))}${field('key', marker('k'))}--XyZ--`,
@@ -486,12 +492,44 @@ describe('redactBody on an event stream', () => {
     const stream =
       'retry: 3000\nevent: token\nid: 7\ndata: {"access_token":"a","delta":"hi"}\n\n' +
       ': keep-alive\r\ndata: [DONE]\r\ndata:plain words\r\ndata\r\nUnauthorized\r\ndata: {"token": "cut' +
-      '\ndata: [INFO] Bearer abc';
+      '\n\ndata: [INFO] Bearer abc';
     expect(bodyText(stream, 'text/event-stream; charset=utf-8')).toBe(
       `retry: 3000\nevent: token\nid: 7\ndata: ${JSON.stringify({ access_token: marker('a'), delta: 'hi' })}\n\n` +
         `: ${withheld('keep-alive')}\r\ndata: ${withheld('[DONE]')}\r\ndata:${withheld('plain words')}\r\ndata\r\n` +
         `${withheld('Unauthorized')}\r\ndata: {"token": ${JSON.stringify(marker('cut'))}` +
-        `\ndata: ${withheld('[INFO] Bearer abc')}`,
+        `\n\ndata: ${withheld('[INFO] Bearer abc')}`,
     );
+  });
+
+  it('reads the data lines of one event together, so JSON spread over several lines is redacted', () => {
+    const stream = 'event: done\ndata: {\ndata:   "api_key": "k",\ndata:   "n": 1\ndata: }\n\ndata: {"n": 2}\n';
+    expect(bodyText(stream, 'text/event-stream')).toBe(
+      `event: done\ndata: ${JSON.stringify({ api_key: marker('k'), n: 1 })}\n\ndata: {"n": 2}\n`,
+    );
+    const plain = 'data: {\r\ndata:   "n": 1\r\ndata: }\r\n';
+    expect(bodyText(plain, 'text/event-stream')).toBe(plain);
+  });
+
+  it('withholds the data lines of an event that is not JSON, line by line', () => {
+    expect(bodyText('data: {not json\ndata: Bearer abc\n\n', 'text/event-stream')).toBe(
+      `data: ${withheld('{not json')}\ndata: ${withheld('Bearer abc')}\n\n`,
+    );
+  });
+
+  it('keeps numeric event ids and redacts any other id', () => {
+    expect(bodyText('id: 42\nid: tok_abc\nid\n', 'text/event-stream')).toBe(`id: 42\nid: ${marker('tok_abc')}\nid\n`);
+  });
+});
+
+describe('redactBody on newline-delimited JSON', () => {
+  it('redacts each line of an ndjson or jsonl body', () => {
+    const body = '{"token":"a","n":1}\n{"n":2}\n';
+    const expected = `{"token":${JSON.stringify(marker('a'))},"n":1}\n{"n":2}\n`;
+    expect(bodyText(body, 'application/x-ndjson')).toBe(expected);
+    expect(bodyText(body, 'application/jsonl; charset=utf-8')).toBe(expected);
+  });
+
+  it('withholds an ndjson body that is not JSON', () => {
+    expect(redactBody('Bearer abc\n', 'application/x-ndjson', fp)).toEqual({ withheld: true });
   });
 });
