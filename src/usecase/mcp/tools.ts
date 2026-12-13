@@ -92,7 +92,8 @@ const TOOLS: ToolDefinition[] = [
     description:
       'One captured exchange in full: request and response headers and bodies (decoded and decompressed; JSON pretty-printed), ' +
       'the timing breakdown (DNS / TCP / TLS / TTFB / transfer) and, if asked, the upstream TLS certificate. ' +
-      'Credentials are replaced by [REDACTED len=N fp=XXXXXXXX] markers; equal fp means equal value.',
+      'Credentials in headers, URL queries and JSON / form bodies are replaced by [REDACTED len=N fp=XXXXXXXX] markers ' +
+      '(equal fp means equal value); other bodies (plain text, XML, multipart) are shown as captured and marked notRedacted.',
     inputSchema: {
       type: 'object',
       properties: {

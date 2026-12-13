@@ -32,6 +32,7 @@ function fakeApi(live: ExchangeSummary[], history: ExchangeSummary[] | undefined
       count: live.length,
       capacity: 500,
       oldestStartedAt: live.length ? Math.min(...live.map((s) => s.startedAt)) : null,
+      oldestId: live.length ? [...live].sort((x, y) => x.startedAt - y.startedAt)[0]!.id : null,
     },
   };
   const api: ControlApi = {
@@ -94,7 +95,7 @@ describe('searchExchanges', () => {
     const first = await searchExchanges(api, { limit: 4 }, view);
     expect(ids(first.items)).toEqual(['l3', 'l2', 'l1', 'h2']);
     expect(first.source).toBe('live+history');
-    expect(calls[1]).toMatchObject({ source: 'history', limit: 1, before: { startedAt: 150, id: '' } });
+    expect(calls[1]).toMatchObject({ source: 'history', limit: 1, before: { startedAt: 150, id: 'l1' } });
     const second = await searchExchanges(api, { limit: 4, cursor: first.nextCursor! }, view);
     expect(ids(second.items)).toEqual(['h1']);
     expect(second.source).toBe('history');
@@ -132,6 +133,28 @@ describe('searchExchanges', () => {
     const liveOnly = await searchExchanges(api, { source: 'live', limit: 10 }, view);
     expect(ids(liveOnly.items)).toEqual(['l3', 'l2', 'l1']);
     expect(liveOnly.oldestAvailable).toBe(150);
+  });
+
+  it('refuses a cursor from the other source than the one asked for', async () => {
+    const { api } = fakeApi(live, history);
+    const historyCursor = encodeCursor({ source: 'history', before: 100, beforeId: 'h2' });
+    await expect(searchExchanges(api, { source: 'live', cursor: historyCursor }, view)).rejects.toThrow(
+      InvalidCursorError,
+    );
+    const liveCursor = encodeCursor({ source: 'live', before: 200, beforeId: 'l2' });
+    await expect(searchExchanges(api, { source: 'history', cursor: liveCursor }, view)).rejects.toThrow(
+      InvalidCursorError,
+    );
+  });
+
+  it('carries on into the history from a live cursor whose spot has left the backlog, without repeating anything', async () => {
+    // The agent paged to l2 (200); since then the backlog moved on and only newer exchanges are live.
+    const newer = [summary('n2', 900), summary('n1', 800)];
+    const { api, calls } = fakeApi(newer, [...newer, ...history]);
+    const cursor = encodeCursor({ source: 'live', before: 200, beforeId: 'l2' });
+    const result = await searchExchanges(api, { cursor, limit: 10 }, view);
+    expect(ids(result.items)).toEqual(['l1', 'h2', 'h1']);
+    expect(calls[1]?.before).toEqual({ startedAt: 200, id: 'l2' });
   });
 
   it('caps the page size', async () => {

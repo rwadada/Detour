@@ -60,6 +60,12 @@ describe('pageNewestFirst', () => {
     expect(ids(rest.items)).toEqual(['a']);
   });
 
+  it('has nothing more when the page fills and the next item is already older than `since`', () => {
+    const page = pageNewestFirst(all(), { matches: any, limit: 1, scanLimit: 100, since: 400 });
+    expect(page).toEqual({ items: [{ id: 'e', startedAt: 400 }], hasMore: false });
+    expect(pageNewestFirst(all(), { matches: any, limit: 1, scanLimit: 100, since: 300 }).hasMore).toBe(true);
+  });
+
   it('stops at the first item older than `since`', () => {
     const page = pageNewestFirst(all(), { matches: any, limit: 10, scanLimit: 100, since: 200 });
     expect(ids(page.items)).toEqual(['e', 'd', 'c', 'b']);

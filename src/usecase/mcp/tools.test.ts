@@ -15,7 +15,7 @@ const HEALTH: SessionHealth = {
   intercept: { enabled: true },
   focus: { hosts: [] },
   persist: true,
-  backlog: { count: 1, capacity: 500, oldestStartedAt: 1000 },
+  backlog: { count: 1, capacity: 500, oldestStartedAt: 1000, oldestId: 'a' },
 };
 
 const exchange = (id: string, status: number): WireExchange => ({

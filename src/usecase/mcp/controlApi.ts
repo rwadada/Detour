@@ -32,7 +32,8 @@ export interface SessionHealth {
   intercept: InterceptState;
   focus: FocusState;
   persist: boolean;
-  backlog: { count: number; capacity: number; oldestStartedAt: number | null };
+  /** `oldestStartedAt`/`oldestId`: the backlog's last exchange in newest-first order (`null` when it is empty). */
+  backlog: { count: number; capacity: number; oldestStartedAt: number | null; oldestId: string | null };
 }
 
 export interface ExchangeSearch {

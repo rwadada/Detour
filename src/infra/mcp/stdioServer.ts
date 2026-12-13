@@ -63,6 +63,12 @@ export function runStdioServer(options: StdioOptions): Promise<void> {
   };
 
   return new Promise((resolve) => {
+    // The client went away mid-answer (EPIPE): nobody is left to answer, so stop rather than crash on the next write.
+    output.on('error', (err) => {
+      log(`detour mcp: stdout error: ${err.message}`);
+      input.destroy();
+      resolve();
+    });
     input.setEncoding?.('utf8');
     input.on('data', onData);
     input.on('end', () => {

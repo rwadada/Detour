@@ -69,6 +69,16 @@ describe('runStdioServer', () => {
     expect(h.logs).toEqual(['detour mcp: nope']);
   });
 
+  it('stops, without crashing, when the client has gone away and stdout fails', async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const logs: string[] = [];
+    const done = runStdioServer({ server: echo, input, output, log: (m) => logs.push(m) });
+    output.destroy(new Error('EPIPE'));
+    await done;
+    expect(logs).toEqual(['detour mcp: stdout error: EPIPE']);
+  });
+
   it('stops on a stdin error', async () => {
     const h = harness(echo);
     h.input.destroy(new Error('EPIPE'));

@@ -163,7 +163,7 @@ describe('control API (issue #212)', () => {
         intercept: { enabled: true },
         focus: { hosts: ['api.example.com'] },
         persist: false,
-        backlog: { count: 2, capacity: 10, oldestStartedAt: 1500 },
+        backlog: { count: 2, capacity: 10, oldestStartedAt: 1500, oldestId: 'b' },
       });
     });
   });
@@ -518,6 +518,32 @@ describe('control API (issue #212)', () => {
           ]),
         });
         expect(ids(await call('GET', '/exchanges?source=history&url=/A&method=post&status=201'))).toEqual(['x']);
+      });
+
+      it('matches the history no more strictly than the live backlog (a lowercase method, a non-ASCII URL)', async () => {
+        const items = [
+          exchange({ id: 'm', method: 'get', url: 'https://api.example.com/ÜBER' }),
+          exchange({ id: 'n', url: 'https://api.example.com/other' }),
+        ];
+        await start({ initialBacklog: items, historyStore: openStore(items) });
+        for (const source of ['live', 'history']) {
+          expect(ids(await call('GET', `/exchanges?order=newest&source=${source}&method=GET&url=%C3%BCber`))).toEqual([
+            'm',
+          ]);
+        }
+      });
+
+      it('starts a history scan at `until` rather than at the newest row', async () => {
+        const items = Array.from({ length: 6000 }, (_, i) =>
+          exchange({ id: `r${String(i).padStart(4, '0')}`, startedAt: i }),
+        );
+        await start({ historyStore: openStore(items) });
+        const page = await call('GET', '/exchanges?source=history&until=10&limit=2');
+        expect(ids(page)).toEqual(['r0010', 'r0009']);
+        expect(page.json.next).toEqual({ before: 9, beforeId: 'r0009' });
+        // A cursor newer than `until` still starts at `until`; an older one wins.
+        expect(ids(await call('GET', '/exchanges?source=history&until=10&limit=1&before=5000'))).toEqual(['r0010']);
+        expect(ids(await call('GET', '/exchanges?source=history&until=10&limit=1&before=5'))).toEqual(['r0004']);
       });
 
       it('finds an exchange by id in the history once it is gone from the live backlog', async () => {

@@ -1,5 +1,10 @@
 import type { HistoryQuery } from '../../domain/dashboard/protocol';
-import { collectNewestFirst, pageNewestFirst, type ExchangeCursor } from '../../domain/exchange/exchangePage';
+import {
+  collectNewestFirst,
+  compareNewestFirst,
+  pageNewestFirst,
+  type ExchangeCursor,
+} from '../../domain/exchange/exchangePage';
 import { toExchangeSummary, type ExchangeSummary } from '../../domain/exchange/exchangeSummary';
 import { compileFilterQuery } from '../../domain/exchange/filterExpression';
 import type { CapturedExchange, FocusState, InterceptState, WireExchange } from '../../domain/exchange/types';
@@ -49,6 +54,11 @@ const MAX_QUERY_CHARS = 2000;
 /** `GET /health`: liveness plus what a reader of captured traffic needs to know about this session. */
 export function healthBody(sources: ExchangeSources): Record<string, unknown> {
   const live = sources.exchanges();
+  // The last in newest-first order: where a search that has run through the backlog carries on into the history.
+  const oldest = live.reduce<CapturedExchange | undefined>(
+    (last, e) => (last === undefined || compareNewestFirst(e, last) > 0 ? e : last),
+    undefined,
+  );
   return {
     ok: true,
     version: sources.version ?? null,
@@ -58,10 +68,8 @@ export function healthBody(sources: ExchangeSources): Record<string, unknown> {
     backlog: {
       count: live.length,
       capacity: sources.backlogCapacity,
-      oldestStartedAt: live.reduce<number | null>(
-        (min, e) => (min === null || e.startedAt < min ? e.startedAt : min),
-        null,
-      ),
+      oldestStartedAt: oldest?.startedAt ?? null,
+      oldestId: oldest?.id ?? null,
     },
   };
 }
@@ -100,6 +108,13 @@ interface ListParams {
   sql: Omit<HistoryQuery, 'limit' | 'before' | 'beforeId'>;
 }
 
+const isAscii = (text: string): boolean => /^[\x20-\x7e]*$/.test(text);
+
+/** Whichever of two cursors comes later in newest-first order (the older position). */
+function olderOf(a: ExchangeCursor, b: ExchangeCursor): ExchangeCursor {
+  return compareNewestFirst(a, b) > 0 ? a : b;
+}
+
 function compileQuery(q: string | null): (e: CapturedExchange) => boolean {
   if (q === null || q.trim() === '') return () => true;
   if (q.length > MAX_QUERY_CHARS) throw new HttpError(400, `\`q\` is longer than ${MAX_QUERY_CHARS} characters`);
@@ -127,8 +142,11 @@ function parseListParams(query: URLSearchParams): ListParams {
   const order = oneOf(query.get('order'), 'order', ['oldest', 'newest'] as const);
   if (source === 'history' && order === 'oldest') throw new HttpError(400, '`source=history` is newest first only');
   const newest = order === 'newest' || source === 'history';
-  const before = parseCursor(query);
-  if (before && !newest) throw new HttpError(400, '`before` pages newest first: add `order=newest`');
+  const cursor = parseCursor(query);
+  if (cursor && !newest) throw new HttpError(400, '`before` pages newest first: add `order=newest`');
+  // Nothing after `until` can match, so a newest-first scan starts there rather than wading through newer rows.
+  const untilCursor = until === undefined ? undefined : { startedAt: until + 1, id: '' };
+  const before = cursor && untilCursor ? olderOf(cursor, untilCursor) : (cursor ?? untilCursor);
   const statusNumber = status !== null && /^\d{3}$/.test(status) ? Number(status) : undefined;
   return {
     predicate: (e) =>
@@ -144,9 +162,10 @@ function parseListParams(query: URLSearchParams): ListParams {
     newest,
     source,
     before,
+    // Only what SQLite matches exactly as the predicate does: its LOWER() is ASCII-only, and `method` is compared
+    // case-insensitively above — so a method, or a URL fragment with other characters, is left to the predicate.
     sql: {
-      ...(method !== undefined ? { method } : {}),
-      ...(urlContains !== undefined ? { urlContains } : {}),
+      ...(urlContains !== undefined && isAscii(urlContains) ? { urlContains } : {}),
       ...(statusNumber !== undefined ? { statusMin: statusNumber, statusMax: statusNumber } : {}),
     },
   };

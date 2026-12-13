@@ -1,3 +1,4 @@
+import { compareNewestFirst } from '../../domain/exchange/exchangePage';
 import type { ExchangeSummary } from '../../domain/exchange/exchangeSummary';
 import type { ControlApi, ExchangeSearch, ExchangeSource, SessionHealth } from './controlApi';
 import { viewUrl, type ViewOptions } from './exchangeView';
@@ -40,7 +41,9 @@ interface Cursor {
 export class InvalidCursorError extends Error {
   override readonly name = 'InvalidCursorError';
   constructor() {
-    super('`cursor` is not one this server handed out — pass `nextCursor` from the previous page unchanged');
+    super(
+      '`cursor` is not one this server handed out for this `source` — pass `nextCursor` from the previous page unchanged, with the same `source`',
+    );
   }
 }
 
@@ -77,9 +80,23 @@ async function page(api: ControlApi, search: ExchangeSearch) {
   return { items: result.exchanges, next };
 }
 
-/** Where the history should pick up once the live backlog has nothing older: strictly before its oldest exchange, which the history already holds the rest of. */
-function historyStart(health: SessionHealth): { startedAt: number; id: string } | undefined {
-  return health.backlog.oldestStartedAt === null ? undefined : { startedAt: health.backlog.oldestStartedAt, id: '' };
+type Position = { startedAt: number; id: string };
+
+/**
+ * Where the history picks up once the live backlog has nothing older: after
+ * whichever comes last of the caller's cursor, the last live exchange this
+ * page returned and the backlog's oldest exchange. That neither repeats what
+ * the caller has seen (a cursor whose spot has since left the backlog) nor
+ * skips anything that left the backlog before this page was read.
+ */
+function historyStart(health: SessionHealth, positions: Array<Position | undefined>): Position | undefined {
+  const { oldestStartedAt, oldestId } = health.backlog;
+  const oldest =
+    oldestStartedAt === null || oldestId === null ? undefined : { startedAt: oldestStartedAt, id: oldestId };
+  return [...positions, oldest].reduce<Position | undefined>(
+    (last, p) => (p === undefined || (last !== undefined && compareNewestFirst(last, p) > 0) ? last : p),
+    undefined,
+  );
 }
 
 export async function searchExchanges(
@@ -104,13 +121,16 @@ export async function searchExchanges(
   });
   const cursorAt = cursor ? { startedAt: cursor.before, id: cursor.beforeId } : undefined;
 
-  if (requested === 'history' || (requested === 'auto' && cursor?.source === 'history')) {
+  // A cursor carries on the source it came from; asking for the other one with it would quietly read the wrong place.
+  if (cursor && requested !== 'auto' && cursor.source !== requested) throw new InvalidCursorError();
+  if (requested === 'history' || cursor?.source === 'history') {
     const result = await page(api, at('history', limit, cursorAt));
     return { items: redactUrls(result.items), ...(result.next ? { nextCursor: result.next } : {}), source: 'history' };
   }
 
-  const health = await api.health();
   const live = await page(api, at('live', limit, cursorAt));
+  // Read after the live page, so nothing evicted in between falls into a gap before `historyStart`.
+  const health = await api.health();
   if (requested === 'live' || !health.persist) {
     return {
       items: redactUrls(live.items),
@@ -122,14 +142,15 @@ export async function searchExchanges(
   if (live.next) return { items: redactUrls(live.items), nextCursor: live.next, source: 'live' };
 
   // `auto` with history kept: the live backlog is used up, so carry on into the history.
-  const start = historyStart(health);
+  const lastReturned = live.items.at(-1);
+  const start = historyStart(health, [
+    cursorAt,
+    lastReturned && { startedAt: lastReturned.startedAt, id: lastReturned.id },
+  ]);
   const remaining = limit - live.items.length;
   if (remaining === 0) {
-    const nextCursor = encodeCursor({
-      source: 'history',
-      before: start?.startedAt ?? Number.MAX_SAFE_INTEGER,
-      beforeId: '',
-    });
+    // A full page that ends exactly where the backlog does: the history goes on from there.
+    const nextCursor = encodeCursor({ source: 'history', before: start!.startedAt, beforeId: start!.id });
     return { items: redactUrls(live.items), nextCursor, source: 'live' };
   }
   const older = await page(api, at('history', remaining, start));

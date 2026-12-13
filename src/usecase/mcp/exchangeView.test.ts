@@ -135,6 +135,46 @@ describe('viewExchange', () => {
     expect(view.response).toBeUndefined();
   });
 
+  it('marks a body it cannot redact field by field, and redacts JSON it sniffed without a JSON Content-Type', () => {
+    const text = viewExchange(
+      wire({
+        requestHeaders: { 'content-type': 'text/plain' },
+        requestBody: b64('password=hunter2'),
+        requestBodySize: 16,
+      }),
+      'live',
+      { parts: ['request'], maxBodyChars: 100 },
+      redact,
+    );
+    expect(text.request?.body).toMatchObject({ kind: 'text', text: 'password=hunter2', notRedacted: true });
+    const off = viewExchange(
+      wire({ requestHeaders: { 'content-type': 'text/plain' }, requestBody: b64('x'), requestBodySize: 1 }),
+      'live',
+      { parts: ['request'], maxBodyChars: 100 },
+      plain,
+    );
+    expect(off.request?.body?.notRedacted).toBeUndefined();
+    const sniffed = viewExchange(
+      wire({ requestHeaders: { 'content-type': 'application/octet-stream' } }),
+      'live',
+      { parts: ['request'], maxBodyChars: 1000 },
+      redact,
+    );
+    expect(sniffed.request?.body?.kind).toBe('json');
+    expect(sniffed.request?.body?.text).not.toContain('hunter2');
+    const form = viewExchange(
+      wire({
+        requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+        requestBody: b64('user=ann&password=hunter2'),
+        requestBodySize: 25,
+      }),
+      'live',
+      { parts: ['request'], maxBodyChars: 1000 },
+      redact,
+    );
+    expect(form.request?.body?.text).toMatch(/^user=ann&password=\[REDACTED/);
+  });
+
   it('keeps JSON that does not parse as it was', () => {
     const view = viewExchange(
       wire({ requestBody: b64('{not json'), requestBodySize: 9 }),

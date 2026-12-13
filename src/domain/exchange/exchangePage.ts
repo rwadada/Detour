@@ -84,7 +84,9 @@ export function collectNewestFirst<T extends Pageable>(
       cursor = cursorOf(item);
       if (options.matches(item)) items.push(item);
       if (items.length >= options.limit || scanned >= options.scanLimit) {
-        const hasMore = i < batch.items.length - 1 || batch.more;
+        const following = batch.items[i + 1];
+        const hasMore =
+          following === undefined ? batch.more : options.since === undefined || following.startedAt >= options.since;
         return hasMore ? { items, hasMore, next: cursor } : { items, hasMore };
       }
     }
