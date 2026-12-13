@@ -659,6 +659,7 @@
         <div class="feature-card"><h3><span class="dot"></span>Live dashboard</h3><p>Every exchange streams in over WebSocket as it happens. Filter, inspect, diff two requests, replay one, or pause it mid-flight.</p></div>
         <div class="feature-card"><h3><span class="dot"></span>Setup that's actually automated</h3><p><code class="inline">detour setup</code> trusts the CA cert and points the system proxy at itself for mac/Android/iOS Simulator/Linux — no more hand-copying certificates.</p></div>
         <div class="feature-card"><h3><span class="dot"></span>Usable from CI</h3><p><code class="inline">detour test</code> asserts on the traffic a command produced — missing auth headers, PII leaking to a third party, p95 latency. <code class="inline">detour record</code>/<code class="inline">serve</code> freeze a real backend into replayable fixtures.</p></div>
+        <div class="feature-card"><h3><span class="dot"></span>Readable by coding agents</h3><p><code class="inline">detour mcp</code> lets Claude Code, Cursor and other MCP clients search and read the captured traffic while they debug — read only, with credentials redacted. See <a href="#cli">CLI reference</a>.</p></div>
       </div>
 
       <h2>Quickstart</h2>
@@ -694,6 +695,17 @@ detour start</pre>
       </div>
       <p>Ships a self-contained release build — no Node toolchain needed beyond Node itself, pulled in
         automatically as the formula's dependency.</p>
+      <p>To update, use <code class="inline">detour update</code> rather than a bare
+        <code class="inline">brew upgrade detour</code> while Detour is running: it upgrades through Homebrew, then
+        restarts every running instance on the new version with the same <code class="inline">start</code>
+        arguments. <code class="inline">detour update --check</code> only reports whether a newer release exists, and
+        <code class="inline">--yes</code> skips the prompt. The dashboard also shows a banner with an
+        <strong>Update now</strong> button when a new release is out.</p>
+      <div class="code-block">
+        <div class="code-head"><span>terminal</span><button class="copy" data-copy="detour update --check&#10;detour update">copy</button></div>
+        <pre>detour update --check   <span class="tok-com"># just report whether a newer release exists</span>
+detour update           <span class="tok-com"># upgrade + restart running instances (asks first)</span></pre>
+      </div>
 
       <h3>npx / npm</h3>
       <div class="code-block">
@@ -744,11 +756,21 @@ npm start -- start</pre>
             <tr><td class="flag">--dashboard-port &lt;n&gt;</td><td>Dashboard port (default <code class="inline">--port + 1000</code>)</td></tr>
             <tr><td class="flag">--rules &lt;path&gt;</td><td>Load a rules file; hot-reloads on save. Omit it and a <code class="inline">passthrough.rule.json</code> in the current directory — just a plain rules file under a conventional name — is loaded automatically, if one exists</td></tr>
             <tr><td class="flag">--dump &lt;level&gt;</td><td>How much each exchange is logged. <code class="inline">summary</code> (default) is one line; <code class="inline">full</code> adds headers and body to the console; <code class="inline">file</code> writes that same detail to <code class="inline">~/.detour/dumps</code> instead. <code class="inline">full</code> and <code class="inline">file</code> redact sensitive headers</td></tr>
-            <tr><td class="flag">--no-http2</td><td>Falls back to HTTP/1.1-only on MITM'd HTTPS</td></tr>
+            <tr><td class="flag">--no-http2</td><td>Falls back to HTTP/1.1-only on MITM'd HTTPS (the client-facing side)</td></tr>
+            <tr><td class="flag">--no-http2-upstream</td><td>Pins the proxy→upstream leg to HTTP/1.1. By default Detour negotiates HTTP/2 (ALPN) with an upstream server that offers it and multiplexes later requests over that one session; an <code class="inline">h2↑</code> badge marks those rows</td></tr>
+            <tr><td class="flag">--no-intercept / --intercept</td><td>Starts with Intercept off: every HTTPS connection is relayed untouched and nothing is decrypted, from the first connection — for using Detour only as a route, including for apps that won't accept its CA. The dashboard can still toggle it. <code class="inline">detour config --intercept off</code> makes it the default</td></tr>
+            <tr><td class="flag">--focus &lt;patterns&gt; / --no-focus</td><td>Starts with these host patterns in Focus, so only matching hosts are decrypted. Comma-separated and repeatable (<code class="inline">--focus api.example.com --focus '*.example.net'</code>); a pattern without <code class="inline">:port</code> matches the scheme's default port only. <code class="inline">detour config --focus &lt;patterns&gt;</code> saves a default, and <code class="inline">--no-focus</code> ignores it for one run</td></tr>
+            <tr><td class="flag">--no-auto-passthrough</td><td>Turns off auto TLS passthrough (on by default): once a client refuses Detour's certificate for a host with a TLS alert — an app that doesn't trust user-installed CAs, or a failed <code class="inline">&lt;pin-set&gt;</code> — later connections from that client to that host and port are relayed as raw TLS for 10 minutes, so the app keeps working, undecrypted. The dashboard's Settings panel lists what is being relayed and has <strong>Forget all</strong>. <code class="inline">detour config --auto-passthrough off</code> makes it the default</td></tr>
             <tr><td class="flag">--proto &lt;path&gt;</td><td>.proto schema for decoding gRPC message bodies — in the CLI's <code class="inline">full</code>/<code class="inline">file</code> dumps <em>and</em> in the dashboard's body viewer, which decodes each frame in the browser. Repeatable. gRPC traffic is detected either way; without a schema the viewer says what it was missing rather than showing raw bytes</td></tr>
             <tr><td class="flag">--no-open</td><td>Don't auto-open the dashboard in a browser on startup</td></tr>
             <tr><td class="flag">--persist [path]</td><td>Persist finished exchanges to SQLite so the dashboard's History can search past the live 500-item backlog. Off by default; <code class="inline">~/.detour/history.db</code> when passed with no path. Needs Node 22.5+ (<code class="inline">node:sqlite</code>)</td></tr>
-            <tr><td class="flag">--upstream-proxy &lt;url&gt;</td><td>Send every proxy→upstream connection through another HTTP(S)/SOCKS proxy — for a network only reachable through an existing egress. <code class="inline">http</code>, <code class="inline">https</code>, <code class="inline">socks</code>/<code class="inline">socks4</code>/<code class="inline">socks4a</code>/<code class="inline">socks5</code>/<code class="inline">socks5h</code>, with optional <code class="inline">user:pass@</code></td></tr>
+            <tr><td class="flag">--max-capture-memory &lt;MB&gt;</td><td>Caps the live backlog's total captured-body memory (default <code class="inline">64</code>), on top of its 500-item count cap; the oldest exchanges are evicted first, and stay searchable with <code class="inline">--persist</code></td></tr>
+            <tr><td class="flag">--upstream-proxy &lt;url&gt;</td><td>Send every proxy→upstream connection through another HTTP(S)/SOCKS proxy — for a network only reachable through an existing egress. That includes connections relayed untouched (Intercept off, hosts outside Focus, auto TLS passthrough). <code class="inline">http</code>, <code class="inline">https</code>, <code class="inline">socks</code>/<code class="inline">socks4</code>/<code class="inline">socks4a</code>/<code class="inline">socks5</code>/<code class="inline">socks5h</code>, with optional <code class="inline">user:pass@</code></td></tr>
+            <tr><td class="flag">--upstream-ca / --insecure-upstream</td><td>Trust one more CA for upstream servers, or skip upstream verification entirely — see <a href="#security">LAN &amp; security</a></td></tr>
+            <tr><td class="flag">--proxy-auth / --dashboard-tls</td><td>Credentials for the proxy itself, and HTTPS for the dashboard — see <a href="#security">LAN &amp; security</a></td></tr>
+            <tr><td class="flag">--control-port &lt;n&gt;</td><td>Turns on the control API on <code class="inline">127.0.0.1</code>, for tests and <code class="inline">detour mcp</code>. Off by default — see <a href="#cli">CLI reference</a></td></tr>
+            <tr><td class="flag">--allow-scripts</td><td>Actually runs a <code class="inline">script</code> rule's hooks. Off by default: without it a matching <code class="inline">script</code> rule is skipped with a warning — see <a href="#rules">Rule engine</a></td></tr>
+            <tr><td class="flag">--script-timeout-ms &lt;ms&gt;</td><td>How long a <code class="inline">script</code> hook may run before its exchange is forwarded untouched (default <code class="inline">5000</code>)</td></tr>
             <tr><td class="flag">--allow-external-script-paths</td><td>Lets a rule's <code class="inline">script.path</code>/<code class="inline">mock.bodyFile</code> point outside the rules file's own directory. Off by default — see <a href="#rules">Rule engine</a></td></tr>
           </tbody>
         </table>
@@ -809,8 +831,8 @@ npm start -- start</pre>
         so it takes effect immediately, for every client running through Detour, and every open dashboard tab
         stays in sync.</p>
       <div class="grid-2">
-        <div class="feature-card"><h3><span class="dot"></span>Intercept On/Off</h3><p>The master switch for decryption. Turn it off and HTTPS passes through untouched — Detour can't read it, and no <code class="inline">mock</code>, <code class="inline">rewrite</code>, or <code class="inline">breakpoint</code> rule applies. <code class="inline">route</code> rules still redirect, since redirecting doesn't require decrypting.</p></div>
-        <div class="feature-card"><h3><span class="dot"></span>Focus</h3><p>Narrows interception to a host allowlist (<code class="inline">*.example.com</code>, <code class="inline">localhost:3000</code>) instead of an all-or-nothing switch.</p></div>
+        <div class="feature-card"><h3><span class="dot"></span>Intercept On/Off</h3><p>The master switch for decryption. Turn it off and HTTPS passes through untouched — Detour can't read it, and no <code class="inline">mock</code>, <code class="inline">rewrite</code>, or <code class="inline">breakpoint</code> rule applies. <code class="inline">route</code> rules still redirect, since redirecting doesn't require decrypting. <code class="inline">detour start --no-intercept</code> starts with it off.</p></div>
+        <div class="feature-card"><h3><span class="dot"></span>Focus</h3><p>Narrows interception to a host allowlist (<code class="inline">*.example.com</code>, <code class="inline">localhost:3000</code>) instead of an all-or-nothing switch; every other host is relayed untouched. <code class="inline">detour start --focus &lt;patterns&gt;</code> starts with a list already set.</p></div>
         <div class="feature-card"><h3><span class="dot"></span>Throttle</h3><p>Bandwidth cap, latency, packet loss — "Fast 3G"/"Slow 3G" presets or exact numbers, for testing a client on a bad connection.</p></div>
         <div class="feature-card"><h3><span class="dot"></span>Block Hosts</h3><p>Outright denies matching hosts — <code class="inline">403</code> or a connection reset — checked before every other feature.</p></div>
       </div>
@@ -827,6 +849,10 @@ npm start -- start</pre>
         <li><strong>Tail</strong> — pauses auto-scroll, so incoming traffic doesn't yank you off the row you're reading.</li>
         <li><strong>History</strong> — with <code class="inline">detour start --persist</code>, search SQLite-persisted traffic by method, exact host, or a URL substring for the exchange that already scrolled out of the live backlog. Results page into the same table and inspector as live traffic. The control is hidden entirely without <code class="inline">--persist</code>.</li>
         <li><strong>Rule badge</strong> — a row handled by a <code class="inline">rules.json</code> rule carries that rule's name, so a mocked or rewritten response is obvious without opening it.</li>
+        <li><strong>Certificate tab</strong> — for an HTTPS exchange, the real upstream server's certificate: subject, issuer, validity, SANs, SHA-256 fingerprint, and whether it verified. The client only ever sees Detour's substituted certificate, so this is the one place to check the real one.</li>
+        <li><strong>Upstream HTTP/2</strong> — a small <code class="inline">h2↑</code> badge marks rows whose proxy→upstream leg ran over HTTP/2, which can differ from what the client negotiated with Detour.</li>
+        <li><strong>Auto TLS passthrough</strong> — a client that refuses Detour's certificate shows up as a <code class="inline">CONNECT</code> row naming the host and the TLS alert. The Settings panel shows which client/host/port targets are being relayed untouched, with the time each has left, and a <strong>Forget all</strong> button (say, right after installing the CA).</li>
+        <li><strong>Updates</strong> — the sidebar shows the running version with a <strong>Check for updates</strong> button; when a newer release is out, a banner offers <strong>Update now</strong> (Homebrew installs), which runs <code class="inline">detour update</code> and keeps the open page's traffic list across the restart.</li>
         <li><strong>Client process</strong> — on macOS, an exchange from a client on <em>this</em> machine shows which local process sent it, for telling a simulator and a desktop app apart when both run through the proxy at once.</li>
         <li><strong>Settings panel</strong> — the sidebar's gear icon opens a form for everything <code class="inline">detour config</code> does from the terminal (LAN access, dashboard password, run-detached-by-default) plus theme and the four traffic-control toggles, for anyone who'd rather not touch the CLI.</li>
         <li><strong>Proxy URL QR code</strong> — the sidebar's copyable Proxy URL has a "Show QR code" button next to it, for pointing a phone's Wi-Fi proxy settings at Detour by scanning instead of typing.</li>
@@ -908,7 +934,10 @@ detour start --rules rules.json    <span class="tok-com"># start with rules appl
 
       <h3><span class="status-chip s3">script</span> A JS hook for anything else</h3>
       <p>The rule itself just points <code class="inline">path</code> at a CommonJS module, resolved relative to
-        <code class="inline">rules.json</code> (not the current working directory):</p>
+        <code class="inline">rules.json</code> (not the current working directory). Hooks only run under
+        <code class="inline">detour start --allow-scripts</code>; without it, a matching <code class="inline">script</code>
+        rule is skipped with a warning. No dashboard action can add a <code class="inline">script</code> rule or
+        change its <code class="inline">path</code>:</p>
       <div class="code-block">
         <div class="code-head"><span>rules.json (excerpt)</span><button class="copy" data-copy='{ "name": "add-header", "match": { "url": "https://api.example.com/*" }, "action": { "type": "script", "path": "./rules.script.js" } }'>copy</button></div>
         <pre>{ <span class="tok-key">"name"</span>: <span class="tok-str">"add-header"</span>, <span class="tok-key">"match"</span>: { <span class="tok-key">"url"</span>: <span class="tok-str">"https://api.example.com/*"</span> }, <span class="tok-key">"action"</span>: { <span class="tok-key">"type"</span>: <span class="tok-str">"script"</span>, <span class="tok-key">"path"</span>: <span class="tok-str">"./rules.script.js"</span> } }</pre>
@@ -927,8 +956,8 @@ detour start --rules rules.json    <span class="tok-com"># start with rules appl
       <div class="callout warn"><span class="mark">SECURITY</span><p>A <code class="inline">script</code>
         module is loaded with plain Node <code class="inline">require()</code> and runs with the
         <code class="inline">detour</code> process's own permissions — anything that code can do, so can whoever
-        gets a rule into <code class="inline">rules.json</code> (by hand, or through the dashboard's rule
-        editor). To bound that, <code class="inline">script.path</code> and
+        gets a rule into <code class="inline">rules.json</code>. That is why execution is off until you pass
+        <code class="inline">--allow-scripts</code>, and why the dashboard can't add or repoint one. To bound it further, <code class="inline">script.path</code> and
         <code class="inline">mock.bodyFile</code> both resolve relative to <code class="inline">rules.json</code>'s
         own directory and are <strong>rejected</strong> if they'd land outside it — an absolute path or a
         <code class="inline">../</code> traversal included — so a rules file can't point either at, say,
@@ -1088,7 +1117,8 @@ detour cleanup --target mac  <span class="tok-com"># revert what setup applied</
       <div class="eyebrow">07 · Network exposure</div>
       <h1>LAN access &amp; security</h1>
       <p class="lede">The proxy is reachable from your LAN by default; the dashboard is localhost-only until
-        you opt it in — one flag, and it comes with a password gate if you want one.</p>
+        you opt it in, and always asks for an access token. Three locks cover the rest: a token for the
+        dashboard, credentials for the proxy, and an optional dashboard password.</p>
 
       <h2>Reaching Detour from another device</h2>
       <p>The proxy always binds to every network interface (<code class="inline">0.0.0.0</code>) — a proxy
@@ -1101,19 +1131,56 @@ detour cleanup --target mac  <span class="tok-com"># revert what setup applied</
         machine's IP yourself.</p>
 
       <div class="callout warn">
-        <span class="mark">NO AUTH BY DEFAULT</span>
+        <span class="mark">THE PROXY IS OPEN BY DEFAULT</span>
         <p>The proxy is reachable from the LAN unconditionally — that's not something <code class="inline">--lan</code>
-          toggles. <code class="inline">--lan</code> only extends that same no-auth-by-default reach to the
-          <strong>dashboard</strong> itself (and, through it, decrypted traffic and rule edits).</p>
+          toggles — and out of the box it authenticates no one: anyone who can reach this machine can send their
+          traffic through it, decrypted with your CA and recorded in your dashboard. Add
+          <code class="inline">--proxy-auth</code> (below) to stop that. The <strong>dashboard</strong> is different:
+          it needs an access token wherever it's bound, and the proxy refuses to relay requests to its own
+          listeners, so nobody reaches the dashboard <em>through</em> the proxy either.</p>
       </div>
+
+      <h2>The dashboard access token</h2>
+      <p><code class="inline">detour start</code> prints a Dashboard URL ending in <code class="inline">/?token=…</code>.
+        Open it once: the dashboard trades the token for an <code class="inline">HttpOnly</code> cookie, drops the
+        token from the address bar, and stays signed in for a year. A page opened without the token only shows how
+        to get one.</p>
+      <ul>
+        <li>The token is a random 256-bit value in <code class="inline">~/.detour/dashboard-token</code> (mode
+          <code class="inline">0600</code>), reused across restarts. Delete the file to rotate it, or set
+          <code class="inline">DETOUR_DASHBOARD_TOKEN</code> (16+ characters from <code class="inline">A-Z a-z 0-9 . _ ~ -</code>)
+          to choose one, e.g. in scripts.</li>
+        <li>Scripted clients pass it as <code class="inline">?token=</code> on the WebSocket URL; the control API
+          and <code class="inline">detour mcp</code> use the same token.</li>
+        <li>With a dashboard password set (below), the password is the secret instead and the URL stays plain.</li>
+        <li>Treat the URL like a password. It ends up in your terminal scrollback, and for
+          <code class="inline">--detach</code> in the owner-only log file.</li>
+      </ul>
+
+      <h2>Credentials for the proxy: <code class="inline">--proxy-auth</code></h2>
+      <div class="code-block">
+        <div class="code-head"><span>terminal</span><button class="copy" data-copy="detour start --proxy-auth me:s3cret&#10;detour config --proxy-auth me:s3cret&#10;detour config --proxy-auth off">copy</button></div>
+        <pre>detour start --proxy-auth me:s3cret     <span class="tok-com"># this run only</span>
+detour config --proxy-auth me:s3cret    <span class="tok-com"># persisted for every later start</span>
+detour config --proxy-auth off          <span class="tok-com"># remove it again</span></pre>
+      </div>
+      <p>Every client must then send <code class="inline">Proxy-Authorization: Basic …</code> — what a browser's proxy
+        prompt, <code class="inline">curl -x http://me:s3cret@host:8080</code> or a phone's "proxy requires
+        authentication" setting already produces. Anything else gets <code class="inline">407</code>. It's checked on
+        both <code class="inline">CONNECT</code> and plain HTTP, before Block Hosts, Focus and the rule engine, with no
+        exception for loopback. The password is stored only as an scrypt hash, and the header is never forwarded
+        upstream or captured in plaintext. It's read at startup, so changing it needs a restart.</p>
+
+      <h2>A password for the dashboard</h2>
 
       <div class="code-block">
         <div class="code-head"><span>terminal</span><button class="copy" data-copy="detour config --dashboard-password 'correct horse battery staple'&#10;detour config --dashboard-password off  # remove it">copy</button></div>
         <pre>detour config --dashboard-password <span class="tok-str">'correct horse battery staple'</span>
 detour config --dashboard-password off  <span class="tok-com"># remove it</span></pre>
       </div>
-      <p class="muted">Takes effect for new connections immediately — no restart needed. This protects the
-        dashboard only; the proxy itself stays open to anything configured to use it. Need to force the
+      <p class="muted">Takes effect for new connections immediately — no restart needed. Five wrong guesses from one
+        IP close the connection, with a growing back-off between guesses. This protects the
+        dashboard only; the proxy port needs <code class="inline">--proxy-auth</code>. Need to force the
         dashboard back to localhost for one run even with <code class="inline">lanAccess</code> on by default?
         <code class="inline">detour start --no-lan</code>.</p>
       <p class="muted">The gear icon in the sidebar opens a Settings panel with the same controls, so none of this
@@ -1121,6 +1188,36 @@ detour config --dashboard-password off  <span class="tok-com"># remove it</span>
         there too, but LAN access and the detach-by-default setting are grouped under "Startup defaults" in that
         panel because they aren't live — like their CLI counterparts, both only apply on the <em>next</em>
         <code class="inline">detour start</code>, not the session you're currently looking at.</p>
+
+      <h2>HTTPS for the dashboard: <code class="inline">--dashboard-tls</code></h2>
+      <p><code class="inline">--lan</code> serves the dashboard over HTTPS by default, so the password and the decrypted
+        traffic sent after it don't cross a shared network in the clear. The certificate is minted by Detour's own CA and
+        covers every LAN address in the startup banner, so a device that already trusts that CA opens it with no warning.
+        A localhost-only dashboard stays plain HTTP by default.</p>
+      <div class="code-block">
+        <div class="code-head"><span>terminal</span><button class="copy" data-copy="detour start --lan&#10;detour start --lan --dashboard-tls off&#10;detour start --dashboard-tls on">copy</button></div>
+        <pre>detour start --lan                        <span class="tok-com"># HTTPS by default</span>
+detour start --lan --dashboard-tls off    <span class="tok-com"># force plain HTTP back on</span>
+detour start --dashboard-tls on           <span class="tok-com"># HTTPS even for a localhost-only dashboard</span></pre>
+      </div>
+      <p class="muted">Neither password is a hardened auth system — both are scrypt-hashed and compared in constant time,
+        but they exist to keep a shared network's other occupants out, not to withstand a determined attacker.</p>
+
+      <h2>Upstream TLS trust &amp; mTLS</h2>
+      <p>Detour verifies every upstream HTTPS server against Node's bundled root CA store, the way a real client does.
+        A dev or staging server with a self-signed or private-CA certificate fails that, and the inspector says why
+        (e.g. "the server presented a self-signed certificate"). Two flags reach it anyway:</p>
+      <div class="code-block">
+        <div class="code-head"><span>terminal</span><button class="copy" data-copy="detour start --upstream-ca ./internal-ca.pem&#10;detour start --insecure-upstream&#10;detour start --client-cert ./client.pem --client-key ./client.key">copy</button></div>
+        <pre>detour start --upstream-ca ./internal-ca.pem     <span class="tok-com"># trust one more CA, on top of the system store</span>
+detour start --insecure-upstream                 <span class="tok-com"># skip verification for the whole session</span>
+detour start --client-cert ./client.pem --client-key ./client.key   <span class="tok-com"># mTLS upstreams</span></pre>
+      </div>
+      <p class="muted">Prefer <code class="inline">--upstream-ca</code>. <code class="inline">--insecure-upstream</code>
+        accepts any certificate from any upstream and is flagged loudly: in the startup banner, as a persistent
+        "Upstream TLS unverified" indicator in the dashboard, and on every affected row.
+        <code class="inline">--client-cert</code> and <code class="inline">--client-key</code> go together and apply to
+        every upstream HTTPS request — there's no per-host override yet.</p>
     </section>
 
     <!-- ============ 08 CLI ============ -->
@@ -1141,9 +1238,12 @@ detour config --dashboard-password off  <span class="tok-com"># remove it</span>
             <tr><td class="flag">detour doctor</td><td>Checks setup without changing anything; scriptable exit code</td></tr>
             <tr><td class="flag">detour cleanup</td><td>Reverts what <code class="inline">setup</code> applied</td></tr>
             <tr><td class="flag">detour cert export [path]</td><td>Writes the CA cert to a file (or stdout)</td></tr>
+            <tr><td class="flag">detour cert regenerate</td><td>Replaces an expired root CA with a new one; every device has to trust the new one again</td></tr>
             <tr><td class="flag">detour rules init / validate</td><td>Scaffolds or schema-checks a rules file</td></tr>
-            <tr><td class="flag">detour config</td><td>Persists defaults — <code class="inline">--lan</code>, <code class="inline">--dashboard-password</code>, <code class="inline">--default-detach</code></td></tr>
+            <tr><td class="flag">detour config</td><td>Persists defaults — <code class="inline">--lan</code>, <code class="inline">--dashboard-password</code>, <code class="inline">--proxy-auth</code>, <code class="inline">--default-detach</code>, <code class="inline">--intercept</code>, <code class="inline">--focus</code>, <code class="inline">--auto-passthrough</code></td></tr>
             <tr><td class="flag">detour status / stop</td><td>Inspects or stops a running (incl. detached) instance by port</td></tr>
+            <tr><td class="flag">detour update</td><td>Upgrades a Homebrew install and restarts running instances on the new version; <code class="inline">--check</code> only reports</td></tr>
+            <tr><td class="flag">detour mcp</td><td>An MCP server on stdio that lets a coding agent read a running Detour's traffic — see below</td></tr>
           </tbody>
         </table>
       </div>
@@ -1160,6 +1260,86 @@ detour config --dashboard-password off  <span class="tok-com"># remove it</span>
       </ul>
       <p class="muted">Every successful start prints a single <code class="inline">DETOUR_READY proxyPort=&lt;n&gt; dashboardPort=&lt;n&gt; pid=&lt;n&gt;</code> line once it's actually ready — a script can wait on that instead of guessing at startup time. The <code class="inline">dashboardPort</code> segment is omitted under <code class="inline">--headless</code>, since there's no dashboard to report.</p>
       <p class="muted"><code class="inline">--port 0</code> (an ephemeral port) can't be combined with <code class="inline">--detach</code> or <code class="inline">--fail-on-running</code> — both need a stable, known port to reconnect to or check against later, and an ephemeral port has no fixed value until after it's already bound.</p>
+
+      <h2>Control API: driving a running Detour from a test</h2>
+      <p>A scenario test needs to change what Detour does <em>between cases</em> — switch the rules, start a mock
+        sequence over, check what went through — without restarting it. <code class="inline">--control-port</code>
+        turns on a small REST API for that:</p>
+      <div class="code-block">
+        <div class="code-head"><span>terminal</span><button class="copy" data-copy="detour start --port 8080 --no-open --control-port 8090">copy</button></div>
+        <pre>detour start --port 8080 --no-open --control-port 8090
+<span class="tok-com"># → DETOUR_READY … pid=&lt;n&gt; controlPort=8090</span></pre>
+      </div>
+      <p>Off by default. When on, it binds to <code class="inline">127.0.0.1</code> only, every request needs the
+        dashboard's access token as <code class="inline">Authorization: Bearer &lt;token&gt;</code>, browser requests
+        (an <code class="inline">Origin</code> header, a non-loopback <code class="inline">Host</code>) are refused, and
+        the proxy won't relay to it. It needs the dashboard server, so it can't be combined with
+        <code class="inline">--headless</code>. Writes answer only once they've taken effect, so traffic sent right after
+        <code class="inline">PUT /rules</code> is never a race.</p>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Request</th><th>Does</th></tr></thead>
+          <tbody>
+            <tr><td class="flag">GET /health</td><td>Version, Intercept, Focus, <code class="inline">--persist</code>, and how full the live backlog is</td></tr>
+            <tr><td class="flag">GET / PUT /rules</td><td>Reads or replaces the active rules (validated like <code class="inline">rules.json</code>; <code class="inline">400</code> with every problem, and the old rules keep serving)</td></tr>
+            <tr><td class="flag">GET /profiles · POST /profiles/&lt;name&gt;/activate</td><td>Lists saved rule profiles, or applies one</td></tr>
+            <tr><td class="flag">POST /reset</td><td>Starts every sequential mock over and forgets the captured exchanges — what a test wants between cases</td></tr>
+            <tr><td class="flag">GET /exchanges</td><td>What went through, filtered by <code class="inline">url</code>, <code class="inline">method</code>, <code class="inline">status</code>, <code class="inline">since</code>; or newest first a page at a time with <code class="inline">order=newest</code> and the dashboard's filter language in <code class="inline">q</code>. <code class="inline">source=history</code> reads the <code class="inline">--persist</code> database</td></tr>
+            <tr><td class="flag">GET /exchanges/&lt;id&gt;</td><td>One exchange in full, from the live backlog or the history</td></tr>
+            <tr><td class="flag">PUT /throttle · PUT /block-hosts</td><td>Sets network conditions or the Block Hosts list</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="code-block">
+        <div class="code-head"><span>terminal</span><button class="copy" data-copy="AUTH=&quot;Authorization: Bearer $(cat ~/.detour/dashboard-token)&quot;&#10;curl -sf -X POST -H &quot;$AUTH&quot; http://127.0.0.1:8090/profiles/checkout-failure/activate&#10;curl -sf -X POST -H &quot;$AUTH&quot; http://127.0.0.1:8090/reset&#10;curl -sf -H &quot;$AUTH&quot; 'http://127.0.0.1:8090/exchanges?url=/api/orders&amp;method=POST' | jq '.exchanges | length'">copy</button></div>
+        <pre>AUTH=<span class="tok-str">"Authorization: Bearer $(cat ~/.detour/dashboard-token)"</span>
+<span class="tok-com"># switch to a saved profile for this case, and clear what the last one left behind</span>
+curl -sf -X POST -H <span class="tok-str">"$AUTH"</span> http://127.0.0.1:8090/profiles/checkout-failure/activate
+curl -sf -X POST -H <span class="tok-str">"$AUTH"</span> http://127.0.0.1:8090/reset
+<span class="tok-com"># ... run the app under test through :8080, then assert on what it sent</span>
+curl -sf -H <span class="tok-str">"$AUTH"</span> <span class="tok-str">'http://127.0.0.1:8090/exchanges?url=/api/orders&amp;method=POST'</span> | jq <span class="tok-str">'.exchanges | length'</span></pre>
+      </div>
+
+      <h2><code class="inline">detour mcp</code>: letting a coding agent read the traffic</h2>
+      <p><code class="inline">detour mcp</code> is an <a href="https://modelcontextprotocol.io/" target="_blank" rel="noopener">MCP</a>
+        server on stdio, so a coding agent (Claude Code, Cursor, …) can look at what Detour captured while it debugs —
+        "why does this request fail?" answered from the real request and response instead of a guess. It reads a running
+        <code class="inline">detour start</code> through the control API, so start Detour with
+        <code class="inline">--control-port</code> (<code class="inline">0</code> is fine — <code class="inline">detour mcp</code>
+        finds the port through <code class="inline">~/.detour/run/</code>):</p>
+      <div class="code-block">
+        <div class="code-head"><span>terminal</span><button class="copy" data-copy="detour start --port 8080 --control-port 0&#10;claude mcp add detour -- detour mcp --port 8080">copy</button></div>
+        <pre>detour start --port 8080 --control-port 0       <span class="tok-com"># add --persist to search beyond the newest 500</span>
+claude mcp add detour -- detour mcp --port 8080   <span class="tok-com"># Claude Code; --port names the detour start to read</span></pre>
+      </div>
+      <p class="muted">Other clients take the same command in their MCP config:
+        <code class="inline">{ "mcpServers": { "detour": { "command": "detour", "args": ["mcp", "--port", "8080"] } } }</code></p>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Tool</th><th>Does</th></tr></thead>
+          <tbody>
+            <tr><td class="flag">status</td><td>Whether Detour is reachable, its ports, Intercept/Focus, whether <code class="inline">--persist</code> history is kept and how much the live backlog holds — with warnings for what limits a search, and how to start Detour when it isn't running</td></tr>
+            <tr><td class="flag">search_exchanges</td><td>Summaries, newest first, filtered with the dashboard's filter language (<code class="inline">status:5xx</code>, <code class="inline">host:api.example.com</code>, <code class="inline">duration:&gt;1000</code>, <code class="inline">resbody:"error_code"</code>, …); pages on into the <code class="inline">--persist</code> history once the live backlog runs out</td></tr>
+            <tr><td class="flag">get_exchange</td><td>One exchange in full: headers, decoded (decompressed, pretty-printed) bodies, timing, and the upstream certificate if asked</td></tr>
+            <tr><td class="flag">compare_exchanges</td><td>What differs between two exchanges — method, path, query, headers (ignoring ones like <code class="inline">date</code>), status and a JSON body diff</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>All four only read: nothing is replayed, no rule changes, Detour itself stays as it is.</p>
+      <div class="callout info"><span class="mark">REDACTION</span><p>Credentials are redacted before anything
+        reaches the agent. <code class="inline">Authorization</code>, cookies, API-key headers, token-like query
+        parameters and the fields of JSON, form, multipart and event-stream (SSE) bodies become
+        <code class="inline">[REDACTED len=N fp=XXXXXXXX]</code>, where an equal <code class="inline">fp</code> means an
+        equal value (a keyed hash that changes each time <code class="inline">detour mcp</code> starts), so "the same
+        token" vs "a different token" still shows. Text with no field names to go by (plain text, HTML, XML, uploaded
+        files) is left out: <code class="inline">get_exchange</code> returns such a body as <code class="inline">withheld</code>,
+        and such a multipart part as <code class="inline">[WITHHELD len=N fp=XXXXXXXX]</code>. Searches match the exchange
+        as redaction leaves it, so <code class="inline">search_exchanges</code> can't be used to test guesses at a redacted
+        value. Only you can turn redaction off, with <code class="inline">detour mcp --no-redact</code>; the tools then say
+        so in every answer.</p></div>
+      <p class="muted">Everything captured came from the network, so the server tells the agent to treat it as data, not
+        instructions. <code class="inline">detour mcp</code> uses the same access token as the control API, so run it as the
+        same user as <code class="inline">detour start</code>, or give both the same <code class="inline">DETOUR_DASHBOARD_TOKEN</code>.</p>
 
       <h2>Checks (contributing)</h2>
       <div class="tbl-wrap">
@@ -1184,7 +1364,7 @@ detour config --dashboard-password off  <span class="tok-com"># remove it</span>
       <h2>Known limitations</h2>
       <ul>
         <li><strong>WebSocket-over-HTTP/2</strong> (<a href="https://datatracker.ietf.org/doc/html/rfc8441" target="_blank" rel="noopener">RFC&nbsp;8441</a> extended CONNECT) isn't supported — a WebSocket connection to a host that also uses HTTP/2 for its regular traffic still works, but negotiates plain HTTP/1.1 for the WebSocket connection itself, same as most browsers do anyway.</li>
-        <li><strong>The proxy→upstream leg is always HTTP/1.1</strong>, even when the client negotiated HTTP/2 against Detour's MITM'd TLS server — <code class="inline">--no-http2</code> only affects that client-facing side.</li>
+        <li><strong>Through <code class="inline">--upstream-proxy</code>, the proxy→upstream leg is HTTP/1.1</strong> — without an upstream proxy, Detour negotiates HTTP/2 with upstream servers that offer it.</li>
         <li><strong>Certificate pinning</strong> defeats interception the same way it defeats any MITM proxy — see <a href="#troubleshooting">Troubleshooting</a> for what that looks like and the app/device-side workarounds.</li>
         <li><strong>Captured body display cap</strong> — the dashboard's inspector holds up to 256 KB of a body per exchange; see <a href="#dashboard">Web dashboard</a>'s Live log section for what that does and doesn't affect.</li>
       </ul>
@@ -1218,6 +1398,11 @@ detour config --dashboard-password off  <span class="tok-com"># remove it</span>
           (API 24), apps don't trust user-added CAs by default unless they opt in via a
           <code class="inline">network_security_config</code>. A rooted device installing the cert into the
           <em>system</em> store instead is the more reliable path for those apps.</li>
+        <li><strong>The app refused Detour's certificate, and auto TLS passthrough is relaying it.</strong> A
+          <code class="inline">CONNECT</code> row naming the host and a TLS alert means the client rejected the
+          certificate; for the next 10 minutes that client's connections to that host are relayed untouched, so
+          nothing decrypted shows up. After fixing trust, press <strong>Forget all</strong> in the dashboard's
+          Settings panel (or toggle Intercept off and on) to start decrypting again right away.</li>
         <li><strong>The app pins its own certificates.</strong> See below.</li>
       </ol>
 
