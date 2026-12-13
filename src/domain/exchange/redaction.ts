@@ -71,9 +71,15 @@ export function redactedMarker(value: string, fingerprint: Fingerprint): string 
   return `[REDACTED len=${value.length} fp=${fingerprint(value)}]`;
 }
 
-const SENSITIVE_HEADER_PATTERN = /token|secret|session|api-?key|signature|password|credential/i;
+const SENSITIVE_HEADER_PATTERN = /token|secret|session|api-?key|signature|password|credential|jwt|key$|(?:^|-)auth$/i;
 
-/** `SENSITIVE_HEADER_NAMES`, plus any header whose name mentions a token, secret, session, API key, signature, password or credential (`x-csrf-token`, `x-goog-api-key`, `x-hub-signature-256`, …). */
+/**
+ * `SENSITIVE_HEADER_NAMES`, plus any header whose name mentions a token,
+ * secret, session, API key, signature, password, credential or JWT, ends in
+ * `key` (`ocp-apim-subscription-key`, `x-functions-key`), or is a bare
+ * `auth` (`x-auth`). That catches a few harmless ones (`idempotency-key`);
+ * those still compare by fingerprint.
+ */
 export function isSensitiveHeaderName(name: string): boolean {
   return SENSITIVE_HEADER_NAMES.has(name.toLowerCase()) || SENSITIVE_HEADER_PATTERN.test(name);
 }
@@ -102,12 +108,18 @@ const SENSITIVE_FIELD_PARTS = [
   'cookie',
   'cardnumber',
   'creditcard',
+  'sessionid',
+  'sessid',
+  'jwt',
+  'codeverifier',
+  'assertion',
 ];
 /** Field names that contain a sensitive part but name no secret (OAuth's `token_type: "Bearer"`). */
 const HARMLESS_FIELD_NAMES: ReadonlySet<string> = new Set(['tokentype']);
-/** Words that make a field name sensitive only as a whole word, since they're common inside harmless ones (`pin` in `shipping`, `session` in `possession`, `card` in `discard`). */
+/** Words that make a field name sensitive only as a whole word, since they're common inside harmless ones (`pin` in `shipping`, `session` in `possession`, `card` in `discard`, `sid` in `inside`). */
 const SENSITIVE_FIELD_WORDS: ReadonlySet<string> = new Set([
   'sig',
+  'sid',
   'otp',
   'pin',
   'cvv',
@@ -253,7 +265,9 @@ function redactJsonValue(
 ): unknown {
   if (Array.isArray(value)) return value.map((item) => redactJsonValue(item, underSensitiveKey, fingerprint, redacted));
   if (value !== null && typeof value === 'object') {
-    const copy: Record<string, unknown> = {};
+    // No prototype, so a `__proto__` key in the body is kept as an ordinary field rather than being swallowed by
+    // `Object.prototype`'s setter (and dropped from the output).
+    const copy = Object.create(null) as Record<string, unknown>;
     for (const [key, child] of Object.entries(value)) {
       copy[key] = redactJsonValue(child, underSensitiveKey || isSensitiveFieldName(key, 'json'), fingerprint, redacted);
     }
@@ -268,10 +282,39 @@ function redactJsonValue(
 
 function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
   try {
-    return { ok: true, value: JSON.parse(text) };
+    // A UTF-8 BOM is valid at the start of a JSON body but `JSON.parse` rejects it.
+    return { ok: true, value: JSON.parse(text.replace(/^\uFEFF/, '')) };
   } catch {
     return { ok: false };
   }
+}
+
+/** `"key": "value"` or `"key": 123` in JSON text, the value's string possibly unterminated (a body cut off by the capture cap). */
+const JSON_MEMBER = /"((?:[^"\\]|\\.)*)"(\s*:\s*)("(?:[^"\\]|\\.)*(?:"|$)|-?\d[\d.eE+-]*)/g;
+
+/** The text of a JSON string literal (quotes included, closing one optional) or number, unescaped where it can be. */
+function jsonScalarText(literal: string): string {
+  if (!literal.startsWith('"')) return literal;
+  const closed = literal.length >= 2 && literal.endsWith('"') ? literal : `${literal}"`;
+  try {
+    return String(JSON.parse(closed));
+  } catch {
+    return literal.slice(1, closed === literal ? -1 : undefined);
+  }
+}
+
+/**
+ * The fallback for JSON that doesn't parse — most often a body truncated by
+ * the capture cap, so its secrets are still there to leak. Redacts the
+ * string/number value of every `"sensitive key": …` member it can find in
+ * the text, leaving everything else as it was. Unlike the parsed path it
+ * doesn't reach the values of an object or array under a sensitive key.
+ */
+function redactJsonText(text: string, fingerprint: Fingerprint): string {
+  return text.replace(JSON_MEMBER, (member, rawKey: string, separator: string, literal: string) => {
+    if (!isSensitiveFieldName(jsonScalarText(`"${rawKey}"`), 'json')) return member;
+    return `"${rawKey}"${separator}${JSON.stringify(redactedMarker(jsonScalarText(literal), fingerprint))}`;
+  });
 }
 
 function isJsonType(contentType: string | undefined, text: string): boolean {
@@ -283,8 +326,9 @@ function isJsonType(contentType: string | undefined, text: string): boolean {
  * `text` (a decoded request or response body) with the values of sensitive
  * fields replaced by fingerprinted markers — for a JSON body (by
  * `contentType`, or by its first character when there's no content type) and
- * an `application/x-www-form-urlencoded` one. Anything else, and a JSON body
- * that doesn't parse, comes back unchanged.
+ * an `application/x-www-form-urlencoded` one. Anything else comes back
+ * unchanged. A JSON body that doesn't parse (cut off by the capture cap,
+ * say) gets a best-effort pass over its text instead — see `redactJsonText`.
  *
  * A JSON body with nothing to redact comes back exactly as it was; one with
  * something redacted is re-serialized (compact), which also normalizes
@@ -296,7 +340,7 @@ export function redactBody(text: string, contentType: string | undefined, finger
   }
   if (!isJsonType(contentType, text)) return text;
   const parsed = parseJson(text);
-  if (!parsed.ok) return text;
+  if (!parsed.ok) return redactJsonText(text, fingerprint);
   const redacted = { count: 0 };
   const result = redactJsonValue(parsed.value, false, fingerprint, redacted);
   return redacted.count === 0 ? text : JSON.stringify(result);

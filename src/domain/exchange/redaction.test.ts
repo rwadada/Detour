@@ -71,13 +71,18 @@ describe('isSensitiveHeaderName', () => {
       'x-client-secret',
       'x-session-id',
       'x-hub-signature-256',
+      'Ocp-Apim-Subscription-Key',
+      'x-functions-key',
+      'x-access-key',
+      'x-auth',
+      'x-jwt-assertion',
     ]) {
       expect(isSensitiveHeaderName(name), name).toBe(true);
     }
   });
 
   it('leaves ordinary headers alone', () => {
-    for (const name of ['content-type', 'accept', 'user-agent', 'x-request-id', 'etag', 'location']) {
+    for (const name of ['content-type', 'accept', 'user-agent', 'x-request-id', 'etag', 'location', 'x-author']) {
       expect(isSensitiveHeaderName(name), name).toBe(false);
     }
   });
@@ -103,13 +108,29 @@ describe('isSensitiveFieldName', () => {
       'card',
       'cvv',
       'sessionId',
+      'jsessionid',
+      'PHPSESSID',
+      'sid',
+      'jwt',
+      'code_verifier',
+      'client_assertion',
     ]) {
       expect(isSensitiveFieldName(name, 'json'), name).toBe(true);
     }
   });
 
   it('does not catch harmless names that merely contain a short word', () => {
-    for (const name of ['shipping', 'possession', 'discard', 'spinner', 'token_type', 'tokenType', 'id', 'user']) {
+    for (const name of [
+      'shipping',
+      'possession',
+      'discard',
+      'spinner',
+      'inside',
+      'token_type',
+      'tokenType',
+      'id',
+      'user',
+    ]) {
       expect(isSensitiveFieldName(name, 'json'), name).toBe(false);
     }
   });
@@ -222,9 +243,9 @@ describe('redactBody', () => {
     expect(redactBody(body, 'application/json', fp)).toBe(body);
   });
 
-  it('sniffs JSON when there is no content type, and leaves text that does not parse alone', () => {
+  it('sniffs JSON when there is no content type, and leaves non-JSON text alone', () => {
     expect(JSON.parse(redactBody('[{"otp":"9999"}]', undefined, fp))).toEqual([{ otp: marker('9999') }]);
-    expect(redactBody('{"otp": oops', 'application/json', fp)).toBe('{"otp": oops');
+    expect(redactBody('{"note": oops', 'application/json', fp)).toBe('{"note": oops');
     expect(redactBody('password=x', undefined, fp)).toBe('password=x');
   });
 
@@ -232,6 +253,35 @@ describe('redactBody', () => {
     expect(
       redactBody('grant_type=authorization_code&code=c0de&client_secret=s', 'application/x-www-form-urlencoded', fp),
     ).toBe(`grant_type=authorization_code&code=${marker('c0de')}&client_secret=${marker('s')}`);
+  });
+
+  it('keeps a __proto__ field as an ordinary field', () => {
+    const body = '{"password":"x","__proto__":{"role":"admin"}}';
+    expect(redactBody(body, 'application/json', fp)).toBe(
+      `{"password":${JSON.stringify(marker('x'))},"__proto__":{"role":"admin"}}`,
+    );
+  });
+
+  it('parses a JSON body that starts with a byte order mark', () => {
+    expect(JSON.parse(redactBody('\uFEFF{"token":"t"}', 'application/json', fp))).toEqual({ token: marker('t') });
+  });
+
+  it('still redacts what it can find in JSON that does not parse, such as a body cut off by the capture cap', () => {
+    const truncated =
+      '{"items":[{"id":1,"access_token":"eyJ\\u0041bc","expires_in":60},{"id":2,"refresh_token":"r-cut-of';
+    expect(redactBody(truncated, 'application/json', fp)).toBe(
+      `{"items":[{"id":1,"access_token":${JSON.stringify(marker('eyJAbc'))},"expires_in":60},` +
+        `{"id":2,"refresh_token":${JSON.stringify(marker('r-cut-of'))}`,
+    );
+    expect(redactBody('{"pin": 1234, "note": "ok"', 'application/json', fp)).toBe(
+      `{"pin": ${JSON.stringify(marker('1234'))}, "note": "ok"`,
+    );
+  });
+
+  it('redacts a PKCE token request by the form rules', () => {
+    expect(
+      redactBody('code=c&code_verifier=v&grant_type=authorization_code', 'application/x-www-form-urlencoded', fp),
+    ).toBe(`code=${marker('c')}&code_verifier=${marker('v')}&grant_type=authorization_code`);
   });
 
   it('leaves other content types alone', () => {
