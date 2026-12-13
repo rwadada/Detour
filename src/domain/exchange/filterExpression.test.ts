@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { CapturedExchange } from '@/shared/api';
-import { compileFilterQuery } from './filterExpression';
+import { compileFilterQuery, type FilterableExchange } from './filterExpression';
+import type { CapturedExchange, WireExchange } from './types';
 
-const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
 
-function exchange(overrides: Partial<CapturedExchange> = {}): CapturedExchange {
+/** Wire-shaped (base64 bodies), as the dashboard holds them. */
+function exchange(overrides: Partial<WireExchange> = {}): WireExchange {
   return {
     id: 'e',
     method: 'GET',
@@ -23,7 +24,7 @@ function exchange(overrides: Partial<CapturedExchange> = {}): CapturedExchange {
   };
 }
 
-const matches = (query: string, e: CapturedExchange = exchange()) => compileFilterQuery(query)(e);
+const matches = (query: string, e: FilterableExchange = exchange()) => compileFilterQuery(query)(e);
 
 describe('compileFilterQuery', () => {
   describe('plain text (backwards compatible URL search)', () => {
@@ -194,6 +195,27 @@ describe('compileFilterQuery', () => {
     it('treats unknown keys as plain text', () => {
       expect(matches('foo:bar', exchange({ url: 'https://x/?foo:bar' }))).toBe(true);
       expect(matches('foo:bar')).toBe(false);
+    });
+  });
+
+  describe('shared between the server and the dashboard', () => {
+    // Passing a `CapturedExchange` and a `WireExchange` to the same predicate below is also the
+    // compile-time check that both shapes satisfy `FilterableExchange`.
+    it('searches raw Buffer bodies (server side) the same way as base64 ones (wire side)', () => {
+      const wire = exchange({ requestBody: b64('{"q":"検索"}'), responseBody: b64('{"error_code":42}') });
+      const raw: CapturedExchange = {
+        ...wire,
+        requestBody: Buffer.from('{"q":"検索"}', 'utf8'),
+        responseBody: Buffer.from('{"error_code":42}', 'utf8'),
+      };
+      for (const query of ['body:error_code', 'resbody:error_code', 'reqbody:検索', 'reqbody:error_code']) {
+        expect(matches(query, raw)).toBe(matches(query, wire));
+      }
+      expect(matches('reqbody:検索', raw)).toBe(true);
+    });
+
+    it('treats base64 that does not decode as an empty body rather than throwing', () => {
+      expect(matches('body:x', exchange({ responseBody: '%%%not base64%%%' }))).toBe(false);
     });
   });
 });

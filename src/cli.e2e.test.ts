@@ -4385,7 +4385,7 @@ describe('detour daemon mode / headless / idle / fail-on-running / cert export (
 
       try {
         const detach = await runTsx(
-          ['src/cli.ts', 'start', '--port', String(port), '--dashboard-port', '0', '--detach'],
+          ['src/cli.ts', 'start', '--port', String(port), '--dashboard-port', '0', '--control-port', '0', '--detach'],
           { cwd: REPO_ROOT, reject: false, timeout: 20_000 },
         );
         expect(detach.exitCode).toBe(0);
@@ -4399,6 +4399,9 @@ describe('detour daemon mode / headless / idle / fail-on-running / cert export (
         expect(status.exitCode).toBe(0);
         expect(status.stdout).toContain(`running on port ${port}`);
         expect(status.stdout).toContain('detached');
+        // The real control API port (not the requested 0) is recorded in the run state, so a later process can
+        // find it without being told — what the planned `detour mcp` relies on.
+        expect(status.stdout).toMatch(/Control {3}→ http:\/\/127\.0\.0\.1:[1-9]\d*/);
 
         const stop = await runDetourStop();
         expect(stop.exitCode).toBe(0);
@@ -4493,6 +4496,8 @@ describe('detour daemon mode / headless / idle / fail-on-running / cert export (
           env,
         });
         expect(status.stdout).toContain('detached');
+        // Started without --control-port: nothing to report.
+        expect(status.stdout).not.toContain('Control');
       } finally {
         await runDetourStop().catch(() => {});
         fs.rmSync(home, { recursive: true, force: true });

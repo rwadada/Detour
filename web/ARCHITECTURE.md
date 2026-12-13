@@ -126,6 +126,14 @@ either slice's own `ui/` needs the store (their UI is presentational, taking pro
   *from* it (`import type { CapturedExchange } from '@/shared/api'`) is the correct direction, and
   matches how the backend treats this same contract (`src/dashboard/protocol.ts` lives at its
   innermost layer too — see issue #29).
+- **The search box's filter language lives outside `web/src`**, in the CLI package's
+  `src/domain/exchange/filterExpression.ts`, and `entities/exchange` imports it through the
+  `@detour/domain/*` alias (`tsconfig.app.json`, `vite.config.ts`, `vitest.config.ts`). The server
+  side will evaluate the same queries (the control API's `?q=` and the planned `detour mcp`
+  search), so the language has one copy rather than two that drift. A module shared this way must
+  import nothing and use no Node-only API; this package's type-check has no Node types, so it fails
+  if one does, and `npm run check:single-copies` fails if a copy reappears under `web/src`. Its
+  tests live next to it under `src/`.
 - **`features/focus`, `features/intercept-toggle`, `features/throttle`** each have exactly one
   current consumer (`widgets/header`), which Steiger's `fsd/insignificant-slice` rule flags by
   default (suggesting they be merged into Header). They're kept separate — and the rule silenced

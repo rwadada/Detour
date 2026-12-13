@@ -177,7 +177,8 @@ During development, run `npm run dev` to watch and run the TypeScript sources di
 - `npm run format:check` / `npm run format`: Biome — check or auto-fix formatting across `src/` and `web/src/`
 - `npm run typecheck`: type-checks both the CLI and the dashboard
 - `npm run lint`: ESLint (`typescript-eslint` + `eslint-plugin-sonarjs`, plus `@vitest/eslint-plugin` on test files — catches an assertion-free test or a `.skip`/`.only` left in) across `src/` and `web/src/`
-- `npm run dep-cruise`: dependency-cruiser — fails on circular imports (each package's own module graph, since they don't import across the `src`/`web` boundary)
+- `npm run check:single-copies`: fails when `package-lock.json` installs a second copy of a package the root and `web/` must share, or when `web/src` grows its own copy of a module it imports from `src/domain` (today the search box's filter language)
+- `npm run dep-cruise`: dependency-cruiser — fails on circular imports (each package's own module graph; the dashboard imports only a few environment-neutral `src/domain` modules, through its `@detour/domain/*` alias)
 - `npm run dup-check`: jscpd — fails if duplicated code exceeds the configured threshold (see `.jscpd.json` for what's already accounted for, e.g. `ringBuffer.ts`'s intentional backend/frontend mirror)
 - `npm test` / `npm run test:coverage`: the CLI package's unit tests (Vitest, `src/**/*.test.ts` — the rule engine and the rest of the pure domain/usecase logic, plus the adapters with behavior worth testing directly: the dashboard server, the fixture store, the assertion evaluator). `test:coverage` additionally enforces branch (C1) coverage ≥85% on the pure-logic surface `vitest.config.ts`'s `coverage.include` names
 - `npm run test:web`: the dashboard package's own unit tests (`web/src/**/*.test.ts` — its stores and pure helpers, run against fakes rather than a real WebSocket or DOM)

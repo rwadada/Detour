@@ -780,6 +780,7 @@ async function recordRunState(ctx: SessionContext, dashboardHandle: DashboardHan
       requestedPort: ctx.port,
       proxyPort: ctx.handle.port,
       dashboardPort: dashboardHandle?.port,
+      controlPort: dashboardHandle?.controlPort,
       headless: ctx.headless,
       detached: isDaemonChild(),
       startedAt: Date.now(),

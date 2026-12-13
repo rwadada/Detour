@@ -18,6 +18,8 @@ export interface RunState {
   proxyPort: number;
   /** Port the dashboard actually bound to — absent when started with `--headless`. */
   dashboardPort?: number;
+  /** Port the loopback-only control API (`--control-port`, issue #212) actually bound to — absent when it wasn't enabled, and in state files written by older versions. Lets a later process on this machine (`detour status`, and the planned `detour mcp`) find the control API without being told its port. */
+  controlPort?: number;
   /** Whether `--headless` (no dashboard) was passed. */
   headless: boolean;
   /** Whether this process is a detached daemon child (`--detach`), for `detour status`'s output. */

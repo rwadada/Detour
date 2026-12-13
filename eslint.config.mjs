@@ -207,8 +207,10 @@ export default tseslint.config(
   },
   {
     // Dashboard SPA: browser, React, JSX/TSX. Builds as its own standalone
-    // Vite package (see web/src/types.ts's doc comment on why types are
-    // hand-mirrored rather than imported across the package boundary).
+    // Vite package. Wire types are mirrored rather than imported across the
+    // package boundary (see protocol-parity/check.ts); only a few
+    // environment-neutral Domain modules are imported, through the
+    // `@detour/domain/*` alias (see web/tsconfig.app.json).
     files: ['web/src/**/*.{ts,tsx}'],
     languageOptions: {
       globals: globals.browser,

@@ -5,6 +5,7 @@ import type {
   ExchangeTiming,
   WebSocketFrameRecord,
 } from '../exchange/types';
+import { redactHeaders } from '../exchange/redaction';
 
 /**
  * How much detail `--dump` prints for each exchange (issue #15): `summary`
@@ -21,38 +22,6 @@ const DUMP_LEVELS: readonly DumpLevel[] = ['summary', 'full', 'file'];
 /** Whether `value` is a recognized `DumpLevel` — used by the CLI to validate `--dump <level>`. */
 export function isDumpLevel(value: string): value is DumpLevel {
   return (DUMP_LEVELS as readonly string[]).includes(value);
-}
-
-/** The placeholder a redacted header value is replaced with. Exported so `infra/proxy/pipeline/requestHandler.ts` can redact `Proxy-Authorization` at *capture* time (issue #158) with the same marker a dump would have used. */
-export const REDACTED = '[REDACTED]';
-
-/**
- * Header names (lowercase) whose values are replaced with `[REDACTED]` in
- * `full`/`file` dumps, since they routinely carry credentials that
- * shouldn't end up on a terminal or on disk in plaintext.
- */
-export const SENSITIVE_HEADER_NAMES: ReadonlySet<string> = new Set([
-  'authorization',
-  'proxy-authorization',
-  'cookie',
-  'set-cookie',
-  'x-api-key',
-  'x-auth-token',
-]);
-
-/**
- * Returns a copy of `headers` with every sensitive header's value replaced
- * by `[REDACTED]` (matched case-insensitively; the header name itself is
- * kept as-is). Multi-value headers (e.g. `set-cookie` as `string[]`) are
- * redacted as a whole rather than per-entry, since a single leaked cookie
- * in the array would defeat the point.
- */
-export function redactHeaders(headers: Readonly<IncomingHttpHeaders>): IncomingHttpHeaders {
-  const redacted: IncomingHttpHeaders = {};
-  for (const [name, value] of Object.entries(headers)) {
-    redacted[name] = SENSITIVE_HEADER_NAMES.has(name.toLowerCase()) ? REDACTED : value;
-  }
-  return redacted;
 }
 
 function formatHeaders(headers: Readonly<IncomingHttpHeaders>): string {

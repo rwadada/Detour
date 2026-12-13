@@ -12,16 +12,19 @@ module.exports = {
       name: 'no-orphans',
       severity: 'warn',
       comment: "A module nothing imports and that isn't an entry point is probably dead code.",
-      from: { orphan: true, pathNot: ['\\.test\\.tsx?$'] },
+      // filterExpression.ts has no importer inside this graph: the dashboard imports it (through
+      // its `@detour/domain/*` alias), and the CLI side starts to once the control API takes `?q=`.
+      from: { orphan: true, pathNot: ['\\.test\\.tsx?$', '^src/domain/exchange/filterExpression\\.ts$'] },
       to: {},
     },
   ],
   options: {
-    // Two independent module graphs (the Node CLI package and the standalone
-    // Vite dashboard) — analyzed via separate invocations (see the `dep-cruise`
-    // npm script) rather than one shared config, since they don't import
-    // across the package boundary (web/src/types.ts is hand-mirrored, not
-    // imported, for exactly that reason).
+    // Two module graphs (the Node CLI package and the standalone Vite
+    // dashboard) — analyzed via separate invocations (see the `dep-cruise`
+    // npm script) rather than one shared config. The dashboard reaches into
+    // the CLI package only for a few environment-neutral Domain modules
+    // through its `@detour/domain/*` alias (see web/tsconfig.app.json); the
+    // wire protocol types are still mirrored, not imported.
     doNotFollow: { path: 'node_modules' },
     tsPreCompilationDeps: true,
     tsConfig: { fileName: 'tsconfig.json' },

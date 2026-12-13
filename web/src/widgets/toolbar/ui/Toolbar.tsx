@@ -16,7 +16,7 @@ import { Button, Input, Select } from '@/shared/ui';
 const METHODS = ['ALL', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 const STATUS_CLASSES = ['ALL', 'pending', '2xx', '3xx', '4xx', '5xx'];
 
-/** Hover help for the search box (issue #213) — the expression syntax lives in `entities/exchange/lib/filterExpression.ts`. */
+/** Hover help for the search box (issue #213) — the expression syntax lives in `src/domain/exchange/filterExpression.ts` (imported as `@detour/domain/exchange/filterExpression`). */
 const FILTER_HELP = [
   'Plain text matches the URL. Combine terms with spaces (AND); prefix a term with - to negate it (plain words only alongside a key:value term).',
   'Keys: url host method status type header reqheader resheader body reqbody resbody duration size process rule proto',
