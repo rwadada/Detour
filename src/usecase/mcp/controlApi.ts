@@ -43,11 +43,15 @@ export interface ExchangeSearch {
   until?: number;
   limit: number;
   before?: { startedAt: number; id: string };
+  /** Match `q` against exchanges as redaction shows them, not as captured (`match=redacted`). */
+  redacted?: boolean;
 }
 
 export interface SummaryPage {
   exchanges: ExchangeSummary[];
   hasMore: boolean;
+  /** `'redacted'` when the session honoured `match=redacted`; absent from one that matched what was captured. */
+  matched?: 'redacted';
   next?: { before: number; beforeId: string };
 }
 

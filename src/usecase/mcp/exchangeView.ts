@@ -1,14 +1,9 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import type { ExchangeSource } from './controlApi';
-import { decodeBody, firstHeader, type BodyKind } from '../../domain/exchange/bodyText';
+import { decodeBody, type BodyKind } from '../../domain/exchange/bodyText';
 import { toExchangeSummary, type ExchangeSummary } from '../../domain/exchange/exchangeSummary';
-import {
-  parseJson,
-  redactBody,
-  redactHeaderValues,
-  redactQuery,
-  type Fingerprint,
-} from '../../domain/exchange/redaction';
+import { redactedBodyText, redactedHeaders, type RedactedBodyText } from '../../domain/exchange/redactedView';
+import { parseJson, redactQuery, type Fingerprint } from '../../domain/exchange/redaction';
 import type { ExchangeTiming, UpstreamCertificate, WireExchange } from '../../domain/exchange/types';
 
 /**
@@ -60,9 +55,6 @@ export interface ExchangeView {
 
 export type ExchangePart = 'request' | 'response' | 'timing' | 'certificate';
 
-/** Headers whose value is a URL that may carry a secret in its query (an OAuth redirect's `code`, a signed link). */
-const URL_HEADERS = new Set(['location', 'content-location', 'referer']);
-
 /** A URL with its sensitive query values redacted, when redaction is on. */
 export function viewUrl(url: string, options: ViewOptions): string {
   return options.redact ? redactQuery(url, options.fingerprint) : url;
@@ -74,15 +66,7 @@ export function viewHeaders(
   options: ViewOptions,
 ): Record<string, string | string[] | undefined> {
   if (!headers) return {};
-  if (!options.redact) return { ...headers };
-  const redacted = redactHeaderValues(headers, options.fingerprint);
-  for (const [name, value] of Object.entries(redacted)) {
-    if (!URL_HEADERS.has(name.toLowerCase()) || value === undefined) continue;
-    redacted[name] = Array.isArray(value)
-      ? value.map((v) => redactQuery(v, options.fingerprint))
-      : redactQuery(value, options.fingerprint);
-  }
-  return redacted;
+  return options.redact ? redactedHeaders(headers, options.fingerprint) : { ...headers };
 }
 
 export function viewSummary(exchange: WireExchange, options: ViewOptions): ExchangeSummary {
@@ -101,22 +85,10 @@ export function bodyText(
   base64: string,
   headers: Readonly<IncomingHttpHeaders> | undefined,
   options: ViewOptions,
-): { kind: BodyKind; text?: string; decodeError?: string; withheld?: true } {
-  const decoded = decodeBody(Buffer.from(base64, 'base64'), headers);
-  if (decoded.text === undefined || !options.redact) return decoded;
-  // JSON and form by the kind decodeBody settled on (it also sniffs JSON with no telling Content-Type), so the two
-  // always agree; anything else by its own Content-Type, which multipart needs for its boundary.
-  const contentType = REDACT_AS[decoded.kind] ?? firstHeader(headers?.['content-type']);
-  const redacted = redactBody(decoded.text, contentType, options.fingerprint);
-  if ('text' in redacted) return { ...decoded, text: redacted.text };
-  return { kind: decoded.kind, withheld: true };
+): RedactedBodyText {
+  const bytes = Buffer.from(base64, 'base64');
+  return options.redact ? redactedBodyText(bytes, headers, options.fingerprint) : decodeBody(bytes, headers);
 }
-
-/** The body kinds read as one fixed Content-Type, whatever the header says. */
-const REDACT_AS: Partial<Record<BodyKind, string>> = {
-  json: 'application/json',
-  form: 'application/x-www-form-urlencoded',
-};
 
 interface BodyInput {
   base64: string | undefined;

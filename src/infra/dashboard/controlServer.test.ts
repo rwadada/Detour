@@ -448,6 +448,44 @@ describe('control API (issue #212)', () => {
         expect((await call('GET', `/exchanges?q=${'x'.repeat(2001)}`)).status).toBe(400);
       });
 
+      it('with match=redacted, matches text only against what redaction leaves of it', async () => {
+        const secrets = [
+          exchange({
+            id: 's',
+            url: 'https://api.example.com/cb?code=abc123&page=2',
+            startedAt: 5000,
+            requestHeaders: { authorization: 'Bearer tok-xyz', 'x-trace': 'trace-1' },
+            requestBody: Buffer.from('{"password":"hunter2","user":"ann"}'),
+            responseHeaders: { 'content-type': 'text/plain' },
+            responseBody: Buffer.from('internal note 42'),
+          }),
+        ];
+        await start({ initialBacklog: secrets });
+        const find = async (q: string, match = 'redacted') =>
+          ids(await call('GET', `/exchanges?order=newest&match=${match}&q=${encodeURIComponent(q)}`));
+        // What get_exchange would show still matches…
+        expect(await find('url:page=2')).toEqual(['s']);
+        expect(await find('header:x-trace=trace-1')).toEqual(['s']);
+        expect(await find('header:authorization')).toEqual(['s']);
+        expect(await find('reqbody:ann')).toEqual(['s']);
+        expect(await find('reqbody:REDACTED')).toEqual(['s']);
+        // …but a guess at a redacted value, or at a withheld body, does not.
+        expect(await find('url:abc1')).toEqual([]);
+        expect(await find('header:authorization=tok')).toEqual([]);
+        expect(await find('reqbody:hunter')).toEqual([]);
+        expect(await find('resbody:note')).toEqual([]);
+        expect(await find('-reqbody:hunter')).toEqual(['s']);
+        expect(ids(await call('GET', '/exchanges?order=newest&match=redacted&url=abc1'))).toEqual([]);
+        // Without it, the control API matches what was captured, as before.
+        expect(await find('reqbody:hunter', 'raw')).toEqual(['s']);
+        expect(ids(await call('GET', `/exchanges?order=newest&q=${encodeURIComponent('url:abc1')}`))).toEqual(['s']);
+        // It says it matched redacted text, so detour mcp can tell an older session that ignored the parameter.
+        expect((await call('GET', '/exchanges?order=newest&match=redacted')).json.matched).toBe('redacted');
+        expect((await call('GET', '/exchanges?match=redacted')).json.matched).toBe('redacted');
+        expect((await call('GET', '/exchanges?order=newest')).json.matched).toBeUndefined();
+        expect((await call('GET', '/exchanges?match=sometimes')).status).toBe(400);
+      });
+
       it('answers 409 for source=history when the session keeps no history', async () => {
         await start({ initialBacklog: backlog });
         const reply = await call('GET', '/exchanges?source=history');
@@ -508,6 +546,15 @@ describe('control API (issue #212)', () => {
         expect(ids(rest)).toEqual(['h200', 'h100', 'h000']);
         expect(rest.json.hasMore).toBe(false);
         expect((await call('GET', '/health')).json.persist).toBe(true);
+      });
+
+      it('with match=redacted, leaves a URL fragment to the redacted match rather than to SQLite', async () => {
+        await start({
+          historyStore: openStore([exchange({ id: 'x', url: 'https://api.example.com/a?token=abc&page=1' })]),
+        });
+        expect(ids(await call('GET', '/exchanges?source=history&match=redacted&url=abc'))).toEqual([]);
+        expect(ids(await call('GET', '/exchanges?source=history&match=redacted&url=page=1'))).toEqual(['x']);
+        expect(ids(await call('GET', '/exchanges?source=history&url=abc'))).toEqual(['x']);
       });
 
       it('narrows the history in SQLite by the original url / method / status filters too', async () => {

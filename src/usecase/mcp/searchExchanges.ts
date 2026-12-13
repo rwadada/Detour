@@ -71,9 +71,20 @@ export function decodeCursor(text: string): Cursor {
   return { source: parsed[0], before: parsed[1], beforeId: parsed[2] };
 }
 
+export class UnredactedSearchError extends Error {
+  override readonly name = 'UnredactedSearchError';
+  constructor() {
+    super(
+      'The running Detour session matched the search against unredacted traffic (it is older than this detour mcp), so its results are not returned. Update Detour and restart it.',
+    );
+  }
+}
+
 async function page(api: ControlApi, search: ExchangeSearch) {
   const { source } = search;
   const result = await api.searchExchanges(search);
+  // A session that ignores `match=redacted` matched raw text, and which exchanges matched would give secrets away.
+  if (search.redacted && result.matched !== 'redacted') throw new UnredactedSearchError();
   const next = result.next
     ? encodeCursor({ source, before: result.next.before, beforeId: result.next.beforeId })
     : undefined;
@@ -110,6 +121,7 @@ export async function searchExchanges(
     ...(input.query !== undefined ? { q: input.query } : {}),
     ...(input.since !== undefined ? { since: input.since } : {}),
     ...(input.until !== undefined ? { until: input.until } : {}),
+    ...(options.redact ? { redacted: true } : {}),
   };
   const redactUrls = (items: ExchangeSummary[]) => items.map((s) => ({ ...s, url: viewUrl(s.url, options) }));
   const requested = input.source ?? 'auto';
