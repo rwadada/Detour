@@ -1,5 +1,15 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
+import {
+  dispositionParam,
+  isMultipartType,
+  joinMultipart,
+  multipartBoundary,
+  parseMultipart,
+  partHeaders,
+  type MultipartPart,
+  type MultipartPiece,
+} from './multipart';
 
 /**
  * Hiding credentials in captured traffic before it leaves Detour's own
@@ -9,9 +19,11 @@ import type { IncomingHttpHeaders } from 'node:http';
  *   `Proxy-Authorization` handling (issue #158) have always done: a fixed set
  *   of header values becomes a bare `[REDACTED]`. Its output is unchanged.
  * - `redactHeaderValues` / `redactQuery` / `redactBody` — for output that is
- *   read by a program rather than a person (the planned `detour mcp`): a
- *   wider set of headers, plus URL query values and JSON/form body fields,
- *   become `[REDACTED len=812 fp=3fa9c1d2]`. The fingerprint lets a reader
+ *   read by a program rather than a person (`detour mcp`): a wider set of
+ *   headers, plus URL query values and the fields of JSON, form, multipart
+ *   and event-stream bodies, become `[REDACTED len=812 fp=3fa9c1d2]`. Text
+ *   with no field names to go by (plain text, HTML, XML, an uploaded file)
+ *   is withheld instead of shown. The fingerprint lets a reader
  *   tell "same token" from "different token" (an expired session versus
  *   another user's) without seeing either, and keeps the structure around
  *   the value (cookie names and attributes, other fields) intact.
@@ -290,32 +302,193 @@ export function parseJson(text: string): { ok: true; value: unknown } | { ok: fa
   }
 }
 
-/** `"key": "value"` or `"key": 123` in JSON text, the value's string possibly unterminated (a body cut off by the capture cap). */
-const JSON_MEMBER = /"((?:[^"\\]|\\.)*)"(\s*:\s*)("(?:[^"\\]|\\.)*(?:"|$)|-?\d[\d.eE+-]*)/g;
+/** `[WITHHELD len=<characters> fp=<fingerprint>]` for text left out because there are no field names in it to go by. */
+export function withheldMarker(value: string, fingerprint: Fingerprint): string {
+  return `[WITHHELD len=${value.length} fp=${fingerprint(value)}]`;
+}
 
-/** The text of a JSON string literal (quotes included, closing one optional) or number, unescaped where it can be. */
-function jsonScalarText(literal: string): string {
-  if (!literal.startsWith('"')) return literal;
-  const closed = literal.length >= 2 && literal.endsWith('"') ? literal : `${literal}"`;
-  try {
-    return String(JSON.parse(closed));
-  } catch {
-    return literal.slice(1, closed === literal ? -1 : undefined);
+/** The text of a JSON string literal (quotes included, closing one optional), unescaped where it can be; any other token as it is. */
+function jsonTokenText(token: string): string {
+  if (!token.startsWith('"')) return token;
+  for (const literal of [token, `${token}"`]) {
+    try {
+      return String(JSON.parse(literal));
+    } catch {
+      // not a whole string literal yet
+    }
   }
+  return token.slice(1).replace(/"$/, '');
+}
+
+/** A string literal (its closing quote optional, as in a body cut off mid-string), or a run of anything that isn't JSON punctuation or space. */
+const JSON_TOKEN = /"(?:[^"\\]|\\.)*(?:"|\\?$)|[^\s{}[\],:"]+/y;
+
+/** An object or array the scanner is inside. */
+interface ScanFrame {
+  object: boolean;
+  /** Under a sensitive key, so every value in it is a secret. */
+  sensitive: boolean;
+  /** (Objects) the next token is a member name, not a value. */
+  expectKey: boolean;
+  /** (Objects) the member being read has a sensitive name. */
+  keySensitive: boolean;
 }
 
 /**
- * The fallback for JSON that doesn't parse — most often a body truncated by
- * the capture cap, so its secrets are still there to leak. Redacts the
- * string/number value of every `"sensitive key": …` member it can find in
- * the text, leaving everything else as it was. Unlike the parsed path it
- * doesn't reach the values of an object or array under a sensitive key.
+ * The fallback for JSON that doesn't parse: a body cut off by the capture
+ * cap (its secrets are still there to leak), newline-delimited JSON, or JSON
+ * that is a little off (unquoted names). Walks the text keeping track of
+ * which object member it is in, and replaces every string or number under a
+ * sensitive name — at any depth below it, as the parsed path does — leaving
+ * every other character as it was.
  */
 function redactJsonText(text: string, fingerprint: Fingerprint): string {
-  return text.replace(JSON_MEMBER, (member, rawKey: string, separator: string, literal: string) => {
-    if (!isSensitiveFieldName(jsonScalarText(`"${rawKey}"`), 'json')) return member;
-    return `"${rawKey}"${separator}${JSON.stringify(redactedMarker(jsonScalarText(literal), fingerprint))}`;
+  const stack: ScanFrame[] = [];
+  const valueSensitive = (): boolean => {
+    const top = stack.at(-1);
+    return top !== undefined && (top.sensitive || (top.object && !top.expectKey && top.keySensitive));
+  };
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    const top = stack.at(-1);
+    if (ch === '{' || ch === '[') {
+      stack.push({ object: ch === '{', sensitive: valueSensitive(), expectKey: ch === '{', keySensitive: false });
+    } else if (ch === '}' || ch === ']') {
+      stack.pop();
+    } else if (ch === ',' || ch === ':') {
+      if (top?.object) top.expectKey = ch === ',';
+    } else if (!/\s/.test(ch)) {
+      JSON_TOKEN.lastIndex = i;
+      const token = JSON_TOKEN.exec(text)![0];
+      i += token.length;
+      if (top?.object && top.expectKey) {
+        top.keySensitive = isSensitiveFieldName(jsonTokenText(token), 'json');
+        out += token;
+      } else if (valueSensitive() && !/^(?:true|false|null)$/.test(token)) {
+        out += JSON.stringify(redactedMarker(jsonTokenText(token), fingerprint));
+      } else {
+        out += token;
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * JSON text with the values of sensitive fields replaced. JSON with nothing
+ * to redact comes back exactly as it was; JSON with something redacted is
+ * re-serialized (compact), which also normalizes numbers beyond `Number`'s
+ * precision elsewhere in it. Text that doesn't parse goes through
+ * `redactJsonText`.
+ */
+function redactJson(text: string, fingerprint: Fingerprint): string {
+  const parsed = parseJson(text);
+  if (!parsed.ok) return redactJsonText(text, fingerprint);
+  const redacted = { count: 0 };
+  const result = redactJsonValue(parsed.value, false, fingerprint, redacted);
+  return redacted.count === 0 ? text : JSON.stringify(result);
+}
+
+/** Text that is a JSON object or array. */
+function isJsonText(text: string): boolean {
+  return /^\s*[{[]/.test(text) && parseJson(text).ok;
+}
+
+/** Header lines of a multipart part, the value of each sensitive one replaced. */
+function redactPartHeaderLines(headers: string, fingerprint: Fingerprint): string {
+  return headers
+    .split(/(\r?\n)/)
+    .map((line, index) => {
+      const colon = line.indexOf(':');
+      if (index % 2 === 1 || colon <= 0 || !isSensitiveHeaderName(line.slice(0, colon).trim())) return line;
+      const value = line.slice(colon + 1);
+      const space = /^[ \t]*/.exec(value)![0];
+      return `${line.slice(0, colon + 1)}${space}${redactedMarker(value.slice(space.length), fingerprint)}`;
+    })
+    .join('');
+}
+
+/**
+ * The body of one part of a multipart body:
+ *
+ * - a part whose name is sensitive (by the form rules) → fingerprinted marker;
+ * - a plain form field (no file name, no Content-Type other than
+ *   `text/plain`) → shown, like the value of a non-sensitive form parameter,
+ *   with JSON in it redacted by the JSON rules;
+ * - anything else (an uploaded file, a part with its own Content-Type) → as
+ *   `redactBody` would treat a body of that type, and withheld when it
+ *   can't be redacted field by field.
+ */
+function redactPartBody(part: MultipartPart, fingerprint: Fingerprint): string {
+  if (part.body === '') return part.body;
+  const headers = partHeaders(part.headers);
+  const header = (name: string) => headers.find((h) => h.name === name)?.value;
+  const disposition = header('content-disposition') ?? '';
+  const name = dispositionParam(disposition, 'name');
+  const isFile = dispositionParam(disposition, 'filename') !== undefined || /;\s*filename\*/i.test(disposition);
+  const type = header('content-type');
+  if (name !== undefined && isSensitiveFieldName(name, 'param')) return redactedMarker(part.body, fingerprint);
+  if (!isFile && (type === undefined || /^\s*text\/plain\b/i.test(type))) {
+    return isJsonText(part.body) ? redactJson(part.body, fingerprint) : part.body;
+  }
+  const inner = redactBody(part.body, type ?? 'application/octet-stream', fingerprint);
+  return 'text' in inner ? inner.text : withheldMarker(part.body, fingerprint);
+}
+
+/** A multipart body part by part (see `redactPartBody`); withheld when it doesn't split on its boundary. */
+function redactMultipart(text: string, contentType: string, fingerprint: Fingerprint): RedactedBody {
+  const boundary = multipartBoundary(contentType);
+  const pieces = boundary === undefined ? undefined : parseMultipart(text, boundary);
+  if (pieces === undefined) return { withheld: true };
+  const redacted = pieces.map((piece): MultipartPiece => {
+    switch (piece.type) {
+      case 'delimiter':
+        return piece;
+      case 'part':
+        return {
+          ...piece,
+          headers: redactPartHeaderLines(piece.headers, fingerprint),
+          body: redactPartBody(piece, fingerprint),
+        };
+      default:
+        // The preamble and epilogue are free text that clients leave empty; there's nothing in them to go by.
+        return { ...piece, text: piece.text.trim() === '' ? piece.text : withheldMarker(piece.text, fingerprint) };
+    }
   });
+  return { text: joinMultipart(redacted) };
+}
+
+/** SSE fields that carry no payload: the event type, the event id, the reconnection delay. */
+const EVENT_STREAM_PLAIN_FIELDS: ReadonlySet<string> = new Set(['event', 'id', 'retry']);
+
+/** One line of a `text/event-stream` body (see `redactEventStream`). */
+function redactEventLine(line: string, fingerprint: Fingerprint): string {
+  const colon = line.indexOf(':');
+  if (colon === -1) return line; // A field with an empty value.
+  const field = line.slice(0, colon);
+  const prefix = line.slice(0, line[colon + 1] === ' ' ? colon + 2 : colon + 1);
+  const value = line.slice(prefix.length);
+  if (value === '' || EVENT_STREAM_PLAIN_FIELDS.has(field)) return line;
+  if (field === 'data' && /^\s*[{[]/.test(value)) return `${prefix}${redactJson(value, fingerprint)}`;
+  return `${prefix}${withheldMarker(value, fingerprint)}`;
+}
+
+/**
+ * A `text/event-stream` body line by line: `data:` lines that hold JSON (the
+ * usual case — streamed API responses) are redacted by the JSON rules;
+ * `event:`, `id:` and `retry:` are kept; any other value (plain-text data,
+ * comments) is withheld.
+ */
+function redactEventStream(text: string, fingerprint: Fingerprint): string {
+  return text
+    .split(/(\r\n|\r|\n)/)
+    .map((piece, index) => (index % 2 === 1 ? piece : redactEventLine(piece, fingerprint)))
+    .join('');
 }
 
 function isJsonType(contentType: string | undefined, text: string): boolean {
@@ -323,26 +496,31 @@ function isJsonType(contentType: string | undefined, text: string): boolean {
   return /^\s*[{[]/.test(text);
 }
 
+/** What `redactBody` makes of a body: its text with secrets replaced, or `withheld` when it can't tell secrets from the rest. */
+export type RedactedBody = { text: string } | { withheld: true };
+
 /**
  * `text` (a decoded request or response body) with the values of sensitive
- * fields replaced by fingerprinted markers — for a JSON body (by
- * `contentType`, or by its first character when there's no content type) and
- * an `application/x-www-form-urlencoded` one. Anything else comes back
- * unchanged. A JSON body that doesn't parse (cut off by the capture cap,
- * say) gets a best-effort pass over its text instead — see `redactJsonText`.
+ * fields replaced by fingerprinted markers, by `contentType`:
  *
- * A JSON body with nothing to redact comes back exactly as it was; one with
- * something redacted is re-serialized (compact), which also normalizes
- * numbers beyond `Number`'s precision elsewhere in it.
+ * - JSON (by type, or by its first character when there's no type) — see
+ *   `redactJson`; also JSON sent under some other type (`text/plain`);
+ * - `application/x-www-form-urlencoded` — by the URL query rules;
+ * - `multipart/*` — part by part (see `redactPartBody`);
+ * - `text/event-stream` — line by line (see `redactEventStream`).
+ *
+ * Anything else (plain text, HTML, XML, YAML…) has no field names to go by,
+ * so it is withheld rather than shown with whatever secrets it holds.
  */
-export function redactBody(text: string, contentType: string | undefined, fingerprint: Fingerprint): string {
+export function redactBody(text: string, contentType: string | undefined, fingerprint: Fingerprint): RedactedBody {
+  if (text.trim() === '') return { text };
   if (contentType !== undefined && /application\/x-www-form-urlencoded/i.test(contentType)) {
-    return redactFormEncoded(text, fingerprint);
+    return { text: redactFormEncoded(text, fingerprint) };
   }
-  if (!isJsonType(contentType, text)) return text;
-  const parsed = parseJson(text);
-  if (!parsed.ok) return redactJsonText(text, fingerprint);
-  const redacted = { count: 0 };
-  const result = redactJsonValue(parsed.value, false, fingerprint, redacted);
-  return redacted.count === 0 ? text : JSON.stringify(result);
+  if (isMultipartType(contentType)) return redactMultipart(text, contentType!, fingerprint);
+  if (contentType !== undefined && /^\s*text\/event-stream\b/i.test(contentType)) {
+    return { text: redactEventStream(text, fingerprint) };
+  }
+  if (isJsonType(contentType, text) || isJsonText(text)) return { text: redactJson(text, fingerprint) };
+  return { withheld: true };
 }

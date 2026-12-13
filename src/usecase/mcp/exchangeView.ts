@@ -37,8 +37,8 @@ export interface BodyView {
   /** A keyed hash of the captured bytes — equal bodies compare equal within this `detour mcp` process, and only there. */
   fingerprint: string;
   decodeError?: string;
-  /** Redaction is on, but it only understands JSON and form bodies: this one (plain text, XML, multipart…) is shown as captured, credentials and all. */
-  notRedacted?: true;
+  /** Redaction is on and this body has no field names to redact by (plain text, HTML, XML…), so `text` is left out; `detour mcp --no-redact` shows it. */
+  withheld?: true;
 }
 
 /** Headers as `get_exchange` shows them. */
@@ -101,20 +101,26 @@ export function bodyText(
   base64: string,
   headers: Readonly<IncomingHttpHeaders> | undefined,
   options: ViewOptions,
-): { kind: BodyKind; text?: string; decodeError?: string; notRedacted?: true } {
+): { kind: BodyKind; text?: string; decodeError?: string; withheld?: true } {
   const decoded = decodeBody(Buffer.from(base64, 'base64'), headers);
   if (decoded.text === undefined || !options.redact) return decoded;
-  // By the kind decodeBody settled on (it also sniffs JSON with no telling Content-Type), so the two always agree.
-  const redactAs = REDACTABLE_AS[decoded.kind];
-  if (redactAs === undefined) return { ...decoded, notRedacted: true };
-  return { ...decoded, text: redactBody(decoded.text, redactAs, options.fingerprint) };
+  // JSON and form by the kind decodeBody settled on (it also sniffs JSON with no telling Content-Type), so the two
+  // always agree; anything else by its own Content-Type, which multipart needs for its boundary.
+  const contentType = REDACT_AS[decoded.kind] ?? headerText(headers?.['content-type']);
+  const redacted = redactBody(decoded.text, contentType, options.fingerprint);
+  if ('text' in redacted) return { ...decoded, text: redacted.text };
+  return { kind: decoded.kind, withheld: true };
 }
 
-/** The body kinds `redactBody` understands, and the Content-Type it reads each as. */
-const REDACTABLE_AS: Partial<Record<BodyKind, string>> = {
+/** The body kinds read as one fixed Content-Type, whatever the header says. */
+const REDACT_AS: Partial<Record<BodyKind, string>> = {
   json: 'application/json',
   form: 'application/x-www-form-urlencoded',
 };
+
+function headerText(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value.join(', ') : value;
+}
 
 interface BodyInput {
   base64: string | undefined;
@@ -129,7 +135,7 @@ function viewBody(input: BodyInput, maxChars: number, options: ViewOptions): Bod
     // Sent, but nothing captured (still in flight, or a passthrough tunnel).
     return { kind: 'binary', size: input.size, captureTruncated: true, outputTruncated: false, fingerprint: '' };
   }
-  const { kind, text, decodeError, notRedacted } = bodyText(input.base64, input.headers, options);
+  const { kind, text, decodeError, withheld } = bodyText(input.base64, input.headers, options);
   let full = text;
   if (full !== undefined && kind === 'json') full = prettyJson(full);
   const outputTruncated = full !== undefined && full.length > maxChars;
@@ -141,7 +147,7 @@ function viewBody(input: BodyInput, maxChars: number, options: ViewOptions): Bod
     outputTruncated,
     fingerprint: options.fingerprint(input.base64),
     ...(decodeError !== undefined ? { decodeError } : {}),
-    ...(notRedacted ? { notRedacted } : {}),
+    ...(withheld ? { withheld } : {}),
   };
 }
 

@@ -92,8 +92,10 @@ const TOOLS: ToolDefinition[] = [
     description:
       'One captured exchange in full: request and response headers and bodies (decoded and decompressed; JSON pretty-printed), ' +
       'the timing breakdown (DNS / TCP / TLS / TTFB / transfer) and, if asked, the upstream TLS certificate. ' +
-      'Credentials in headers, URL queries and JSON / form bodies are replaced by [REDACTED len=N fp=XXXXXXXX] markers ' +
-      '(equal fp means equal value); other bodies (plain text, XML, multipart) are shown as captured and marked notRedacted.',
+      'Credentials in headers, URL queries and the fields of JSON, form, multipart and event-stream bodies are replaced by ' +
+      '[REDACTED len=N fp=XXXXXXXX] markers (equal fp means equal value). Text with no field names to redact by (plain ' +
+      'text, HTML, XML, uploaded files) is left out: such a body comes back with withheld: true and no text, such a part ' +
+      'or line as [WITHHELD len=N fp=XXXXXXXX]; only the person running detour mcp can show it, with --no-redact.',
     inputSchema: {
       type: 'object',
       properties: {

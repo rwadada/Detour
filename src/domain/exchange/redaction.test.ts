@@ -9,10 +9,18 @@ import {
   redactHeaders,
   redactHeaderValues,
   redactQuery,
+  withheldMarker,
 } from './redaction';
 
 const fp = createFingerprint(new Uint8Array(32).fill(7));
 const marker = (value: string) => redactedMarker(value, fp);
+const withheld = (value: string) => withheldMarker(value, fp);
+/** `redactBody`'s text, failing the test when it withholds the body. */
+function bodyText(text: string, contentType: string | undefined): string {
+  const result = redactBody(text, contentType, fp);
+  if (!('text' in result)) throw new Error(`withheld: ${text}`);
+  return result.text;
+}
 
 describe('redactHeaders (the --dump behavior, unchanged)', () => {
   it('redacts a known sensitive header case-insensitively', () => {
@@ -223,7 +231,7 @@ describe('redactBody', () => {
       token_type: 'Bearer',
       error: { code: 'INVALID_GRANT' },
     });
-    expect(JSON.parse(redactBody(body, 'application/json; charset=utf-8', fp))).toEqual({
+    expect(JSON.parse(bodyText(body, 'application/json; charset=utf-8'))).toEqual({
       user: { name: 'ann', password: marker('hunter2') },
       grants: [{ refresh_token: marker('r1'), expires_in: 3600 }],
       token_type: 'Bearer',
@@ -233,59 +241,191 @@ describe('redactBody', () => {
 
   it('redacts everything under a sensitive key, numbers included, but not null or booleans', () => {
     const body = JSON.stringify({ card: { number: 4111111111111111, cvc: '123', saved: true, nickname: null } });
-    expect(JSON.parse(redactBody(body, 'application/vnd.api+json', fp))).toEqual({
+    expect(JSON.parse(bodyText(body, 'application/vnd.api+json'))).toEqual({
       card: { number: marker('4111111111111111'), cvc: marker('123'), saved: true, nickname: null },
     });
   });
 
   it('returns a JSON body with nothing to redact exactly as it was', () => {
     const body = '{\n  "id": 12345678901234567890,\n  "ok": true\n}';
-    expect(redactBody(body, 'application/json', fp)).toBe(body);
+    expect(bodyText(body, 'application/json')).toBe(body);
   });
 
-  it('sniffs JSON when there is no content type, and leaves non-JSON text alone', () => {
-    expect(JSON.parse(redactBody('[{"otp":"9999"}]', undefined, fp))).toEqual([{ otp: marker('9999') }]);
-    expect(redactBody('{"note": oops', 'application/json', fp)).toBe('{"note": oops');
-    expect(redactBody('password=x', undefined, fp)).toBe('password=x');
+  it('sniffs JSON when there is no content type, and withholds text that is not JSON', () => {
+    expect(JSON.parse(bodyText('[{"otp":"9999"}]', undefined))).toEqual([{ otp: marker('9999') }]);
+    expect(bodyText('{"note": oops', 'application/json')).toBe('{"note": oops');
+    expect(redactBody('password=x', undefined, fp)).toEqual({ withheld: true });
   });
 
   it('redacts a form body by the URL query rules', () => {
     expect(
-      redactBody('grant_type=authorization_code&code=c0de&client_secret=s', 'application/x-www-form-urlencoded', fp),
+      bodyText('grant_type=authorization_code&code=c0de&client_secret=s', 'application/x-www-form-urlencoded'),
     ).toBe(`grant_type=authorization_code&code=${marker('c0de')}&client_secret=${marker('s')}`);
   });
 
   it('keeps a __proto__ field as an ordinary field', () => {
     const body = '{"password":"x","__proto__":{"role":"admin"}}';
-    expect(redactBody(body, 'application/json', fp)).toBe(
+    expect(bodyText(body, 'application/json')).toBe(
       `{"password":${JSON.stringify(marker('x'))},"__proto__":{"role":"admin"}}`,
     );
   });
 
   it('parses a JSON body that starts with a byte order mark', () => {
-    expect(JSON.parse(redactBody('\uFEFF{"token":"t"}', 'application/json', fp))).toEqual({ token: marker('t') });
+    expect(JSON.parse(bodyText('\uFEFF{"token":"t"}', 'application/json'))).toEqual({ token: marker('t') });
   });
 
   it('still redacts what it can find in JSON that does not parse, such as a body cut off by the capture cap', () => {
     const truncated =
       '{"items":[{"id":1,"access_token":"eyJ\\u0041bc","expires_in":60},{"id":2,"refresh_token":"r-cut-of';
-    expect(redactBody(truncated, 'application/json', fp)).toBe(
+    expect(bodyText(truncated, 'application/json')).toBe(
       `{"items":[{"id":1,"access_token":${JSON.stringify(marker('eyJAbc'))},"expires_in":60},` +
         `{"id":2,"refresh_token":${JSON.stringify(marker('r-cut-of'))}`,
     );
-    expect(redactBody('{"pin": 1234, "note": "ok"', 'application/json', fp)).toBe(
+    expect(bodyText('{"pin": 1234, "note": "ok"', 'application/json')).toBe(
       `{"pin": ${JSON.stringify(marker('1234'))}, "note": "ok"`,
     );
   });
 
   it('redacts a PKCE token request by the form rules', () => {
-    expect(
-      redactBody('code=c&code_verifier=v&grant_type=authorization_code', 'application/x-www-form-urlencoded', fp),
-    ).toBe(`code=${marker('c')}&code_verifier=${marker('v')}&grant_type=authorization_code`);
+    expect(bodyText('code=c&code_verifier=v&grant_type=authorization_code', 'application/x-www-form-urlencoded')).toBe(
+      `code=${marker('c')}&code_verifier=${marker('v')}&grant_type=authorization_code`,
+    );
   });
 
-  it('leaves other content types alone', () => {
-    expect(redactBody('password=x', 'text/plain', fp)).toBe('password=x');
-    expect(redactBody('{"password":"x"}', 'text/html', fp)).toBe('{"password":"x"}');
+  it('withholds text with no field names to go by, whatever its type', () => {
+    for (const type of ['text/plain', 'text/html', 'application/xml', 'application/yaml', undefined]) {
+      expect(redactBody('password=x', type, fp)).toEqual({ withheld: true });
+    }
+    expect(redactBody('<a><password>x</password></a>', 'application/soap+xml', fp)).toEqual({ withheld: true });
+  });
+
+  it('reads JSON sent under another type by the JSON rules, and keeps an empty body', () => {
+    expect(JSON.parse(bodyText('{"password":"x"}', 'text/plain'))).toEqual({ password: marker('x') });
+    expect(redactBody('{"password": x', 'text/html', fp)).toEqual({ withheld: true });
+    expect(bodyText('  ', 'text/html')).toBe('  ');
+  });
+});
+
+describe('redactBody on JSON that does not parse', () => {
+  it('redacts everything under a sensitive name at any depth, as the parsed path does', () => {
+    const truncated = '{"user":"ann","credentials":{"login":"ann","pass":"hunter2","ids":[1,2]},"meta":{"pin":"12';
+    expect(bodyText(truncated, 'application/json')).toBe(
+      `{"user":"ann","credentials":{"login":${JSON.stringify(marker('ann'))},"pass":${JSON.stringify(marker('hunter2'))},` +
+        `"ids":[${JSON.stringify(marker('1'))},${JSON.stringify(marker('2'))}]},"meta":{"pin":${JSON.stringify(marker('12'))}`,
+    );
+  });
+
+  it('redacts each line of newline-delimited JSON', () => {
+    const ndjson = '{"event":"login","token":"a"}\n{"event":"refresh","token":"b"}\n';
+    expect(bodyText(ndjson, undefined)).toBe(
+      `{"event":"login","token":${JSON.stringify(marker('a'))}}\n{"event":"refresh","token":${JSON.stringify(marker('b'))}}\n`,
+    );
+  });
+
+  it('reads unquoted member names, keeps literals, and copes with a string cut off after a backslash', () => {
+    expect(bodyText('{password: hunter2, remember: true, secret: null}', 'application/json')).toBe(
+      `{password: ${JSON.stringify(marker('hunter2'))}, remember: true, secret: null}`,
+    );
+    expect(bodyText('{"token":"ab\\', 'application/json')).toMatch(/^\{"token":"\[REDACTED len=\d+ fp=[0-9a-f]{8}\]"$/);
+    expect(bodyText('{"note":"a \\"quoted\\" ], token", "ok": 1}]}', 'application/json')).toBe(
+      '{"note":"a \\"quoted\\" ], token", "ok": 1}]}',
+    );
+  });
+});
+
+describe('redactBody on multipart', () => {
+  const type = 'multipart/form-data; boundary=XyZ';
+  const part = (headers: string, body: string) => `--XyZ\r\n${headers}\r\n\r\n${body}\r\n`;
+  const field = (name: string, value: string) => part(`Content-Disposition: form-data; name="${name}"`, value);
+
+  it('redacts fields with sensitive names, keeps the others, and keeps every delimiter and header', () => {
+    const body = `${field('username', 'ann')}${field('password', 'hunter2')}${field('client_secret', 's3')}--XyZ--\r\n`;
+    expect(bodyText(body, type)).toBe(
+      `${field('username', 'ann')}${field('password', marker('hunter2'))}${field('client_secret', marker('s3'))}--XyZ--\r\n`,
+    );
+  });
+
+  it('applies the form rules to names, so code and key are secrets', () => {
+    expect(bodyText(`${field('code', 'c0de')}${field('key', 'k')}--XyZ--`, type)).toBe(
+      `${field('code', marker('c0de'))}${field('key', marker('k'))}--XyZ--`,
+    );
+  });
+
+  it('redacts JSON in a field, and redacts JSON or form parts by their own type', () => {
+    const json = part(
+      'Content-Disposition: form-data; name="meta"\r\nContent-Type: application/json',
+      '{"token":"t","n":1}',
+    );
+    const form = part('Content-Type: application/x-www-form-urlencoded', 'a=1&password=p');
+    const body = `${field('metadata', '{"apiKey":"k"}')}${json}${form}--XyZ--`;
+    const redactedForm = `a=1&password=${marker('p')}`;
+    expect(bodyText(body, type)).toBe(
+      `${field('metadata', JSON.stringify({ apiKey: marker('k') }))}` +
+        `${part('Content-Disposition: form-data; name="meta"\r\nContent-Type: application/json', JSON.stringify({ token: marker('t'), n: 1 }))}` +
+        `${part('Content-Type: application/x-www-form-urlencoded', redactedForm)}--XyZ--`,
+    );
+  });
+
+  it('withholds uploaded files and parts of other types, but keeps a text/plain field', () => {
+    const file = part(
+      'Content-Disposition: form-data; name="doc"; filename=".env"\r\nContent-Type: text/plain',
+      'API_KEY=abc',
+    );
+    const xml = part('Content-Type: application/xml', '<pw>x</pw>');
+    const plainField = part(
+      'Content-Disposition: form-data; name="note"\r\nContent-Type: text/plain; charset=utf-8',
+      'hi',
+    );
+    const starDisposition = `Content-Disposition: form-data; name="f"; filename*=UTF-8''a.txt`;
+    const star = part(starDisposition, 'secret');
+    expect(bodyText(`${file}${xml}${plainField}${star}--XyZ--`, type)).toBe(
+      `${part('Content-Disposition: form-data; name="doc"; filename=".env"\r\nContent-Type: text/plain', withheld('API_KEY=abc'))}` +
+        `${part('Content-Type: application/xml', withheld('<pw>x</pw>'))}${plainField}` +
+        `${part(starDisposition, withheld('secret'))}--XyZ--`,
+    );
+  });
+
+  it('redacts sensitive part headers and a nested multipart body', () => {
+    const inner = `--in\r\nContent-Disposition: form-data; name="token"\r\n\r\nt\r\n--in--`;
+    const nested = part('Content-Type: multipart/mixed; boundary="in"\r\nX-Api-Key: k', inner);
+    expect(bodyText(`${nested}--XyZ--`, type)).toBe(
+      `${part(
+        `Content-Type: multipart/mixed; boundary="in"\r\nX-Api-Key: ${marker('k')}`,
+        `--in\r\nContent-Disposition: form-data; name="token"\r\n\r\n${marker('t')}\r\n--in--`,
+      )}--XyZ--`,
+    );
+  });
+
+  it('withholds a non-empty preamble and epilogue, and keeps empty ones', () => {
+    expect(bodyText(`preamble text\r\n${field('a', '1')}--XyZ--\r\nepilogue`, type)).toBe(
+      `${withheld('preamble text')}\r\n${field('a', '1')}--XyZ--${withheld('\r\nepilogue')}`,
+    );
+    expect(bodyText(`\r\n${field('a', '1')}--XyZ--\r\n`, type)).toBe(`\r\n${field('a', '1')}--XyZ--\r\n`);
+  });
+
+  it('redacts a body cut off by the capture cap, inside a field or inside the headers', () => {
+    expect(
+      bodyText(`${field('a', '1')}--XyZ\r\nContent-Disposition: form-data; name="password"\r\n\r\nhun`, type),
+    ).toBe(`${field('a', '1')}--XyZ\r\nContent-Disposition: form-data; name="password"\r\n\r\n${marker('hun')}`);
+    expect(bodyText(`${field('a', '1')}--XyZ\r\nContent-Disposition: form-da`, type)).toBe(
+      `${field('a', '1')}--XyZ\r\nContent-Disposition: form-da`,
+    );
+  });
+
+  it('withholds a multipart body with no boundary, or one that does not split on it', () => {
+    expect(redactBody(field('password', 'x'), 'multipart/form-data', fp)).toEqual({ withheld: true });
+    expect(redactBody('password=x', type, fp)).toEqual({ withheld: true });
+  });
+});
+
+describe('redactBody on an event stream', () => {
+  it('redacts JSON data lines, keeps event, id and retry, and withholds other values', () => {
+    const stream =
+      'retry: 3000\nevent: token\nid: 7\ndata: {"access_token":"a","delta":"hi"}\n\n' +
+      ': keep-alive\r\ndata: [DONE]\r\ndata:plain words\r\ndata\r\n';
+    expect(bodyText(stream, 'text/event-stream; charset=utf-8')).toBe(
+      `retry: 3000\nevent: token\nid: 7\ndata: ${JSON.stringify({ access_token: marker('a'), delta: 'hi' })}\n\n` +
+        `: ${withheld('keep-alive')}\r\ndata: [DONE]\r\ndata:${withheld('plain words')}\r\ndata\r\n`,
+    );
   });
 });

@@ -1,5 +1,6 @@
 import zlib from 'node:zlib';
 import type { IncomingHttpHeaders } from 'node:http';
+import { isMultipartType, joinMultipart, multipartBoundary, parseMultipart } from './multipart';
 
 /**
  * Turning a captured body (raw bytes, still `Content-Encoding`-compressed as
@@ -8,7 +9,7 @@ import type { IncomingHttpHeaders } from 'node:http';
  * `decodeCapturedBodyAsync` (web/src/shared/lib/utils.ts), for `detour mcp`.
  */
 
-export type BodyKind = 'json' | 'text' | 'form' | 'binary' | 'grpc';
+export type BodyKind = 'json' | 'text' | 'form' | 'multipart' | 'binary' | 'grpc';
 
 export interface DecodedBody {
   kind: BodyKind;
@@ -95,6 +96,7 @@ function kindFromContentType(contentType: string | undefined): BodyKind | undefi
   const type = contentType.toLowerCase();
   if (type.startsWith('application/grpc')) return 'grpc';
   if (/[/+]json\b/.test(type)) return 'json';
+  if (isMultipartType(type)) return 'multipart';
   if (type.includes('application/x-www-form-urlencoded')) return 'form';
   if (type.startsWith('text/') || /[/+]xml\b|javascript|ecmascript|graphql|yaml/.test(type)) return 'text';
   return undefined;
@@ -108,10 +110,47 @@ export function decodeBody(bytes: Buffer, headers: Readonly<IncomingHttpHeaders>
   } catch (err) {
     return { kind: 'binary', decodeError: err instanceof Error ? err.message : String(err) };
   }
-  const declared = kindFromContentType(headerText(headers?.['content-type']));
+  const contentType = headerText(headers?.['content-type']);
+  const declared = kindFromContentType(contentType);
   if (declared === 'grpc') return { kind: 'grpc' };
+  if (declared === 'multipart') {
+    const text = multipartText(plain, multipartBoundary(contentType));
+    if (text !== undefined) return { kind: 'multipart', text };
+  }
   const text = utf8Text(plain);
   if (text === undefined || (declared === undefined && !looksLikeText(text))) return { kind: 'binary' };
   if (declared !== undefined) return { kind: declared, text };
   return { kind: /^\s*[{[]/.test(text) ? 'json' : 'text', text };
+}
+
+/** What a part that isn't text (an uploaded image, say) is shown as in place of its bytes. */
+export function binaryPartPlaceholder(size: number): string {
+  return `[binary, ${size} bytes]`;
+}
+
+/**
+ * A multipart body as text with each part that isn't text replaced by
+ * `binaryPartPlaceholder`, so the form fields of an upload stay readable
+ * next to its file. `undefined` when the body doesn't split on `boundary`.
+ */
+function multipartText(bytes: Buffer, boundary: string | undefined): string | undefined {
+  if (boundary === undefined) return undefined;
+  // latin1 maps each byte to one character, so the split can't be thrown off by bytes that aren't UTF-8.
+  const pieces = parseMultipart(bytes.toString('latin1'), boundary);
+  if (pieces === undefined) return undefined;
+  const utf8 = (latin1: string) => Buffer.from(latin1, 'latin1').toString('utf8');
+  return joinMultipart(
+    pieces.map((piece) => {
+      if (piece.type !== 'part') return { ...piece, text: utf8(piece.text) };
+      const body = Buffer.from(piece.body, 'latin1');
+      const text = utf8Text(body);
+      return {
+        ...piece,
+        lead: utf8(piece.lead),
+        headers: utf8(piece.headers),
+        gap: utf8(piece.gap),
+        body: text !== undefined && looksLikeText(text) ? text : binaryPartPlaceholder(body.length),
+      };
+    }),
+  );
 }

@@ -1,0 +1,139 @@
+/**
+ * Splitting a `multipart/*` body (RFC 2046; `multipart/form-data` is RFC
+ * 7578) into its parts without losing a byte, so a caller can rewrite some
+ * parts and join the pieces back into the same body. Used on two kinds of
+ * string: the body read as latin1 (one character per byte, so binary parts
+ * survive) by `bodyText.ts`, and the decoded UTF-8 text by `redaction.ts`.
+ *
+ * Tolerant of what capture produces: a body cut off by the capture cap has
+ * no closing delimiter and may end inside a part's headers or body; that
+ * last part is still returned, with what there is of it.
+ */
+
+/** One part: everything after its delimiter, up to the line break before the next delimiter. */
+export interface MultipartPart {
+  type: 'part';
+  /** The rest of the delimiter line (transport padding) and its line break. */
+  lead: string;
+  /** The header lines, without the blank line that ends them. */
+  headers: string;
+  /** The blank line between the headers and the body (`''` when the body was cut off inside the headers). */
+  gap: string;
+  body: string;
+}
+
+/** Text around the parts: a delimiter line (fixed by the boundary), or the preamble / epilogue (anything at all). */
+export interface MultipartFiller {
+  type: 'delimiter' | 'preamble' | 'epilogue';
+  text: string;
+}
+
+export type MultipartPiece = MultipartPart | MultipartFiller;
+
+/** The `boundary` parameter of a `multipart/*` Content-Type, quoted or not; `undefined` when it has none. */
+export function multipartBoundary(contentType: string | undefined): string | undefined {
+  if (contentType === undefined || !/^\s*multipart\//i.test(contentType)) return undefined;
+  const match = /;\s*boundary\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s;]+))/i.exec(contentType);
+  const boundary = match?.[1]?.replace(/\\(.)/g, '$1') ?? match?.[2];
+  return boundary === undefined || boundary === '' ? undefined : boundary;
+}
+
+/** Whether `contentType` names a multipart body. */
+export function isMultipartType(contentType: string | undefined): boolean {
+  return contentType !== undefined && /^\s*multipart\//i.test(contentType);
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** `rest` (what follows a delimiter) as a part: the end of the delimiter line, the headers, the blank line, the body. */
+function splitPart(rest: string): MultipartPart {
+  const leadMatch = /^[ \t]*(?:\r?\n|$)/.exec(rest)!;
+  const lead = leadMatch[0];
+  const afterLead = rest.slice(lead.length);
+  // No header lines at all: the blank line comes straight after the delimiter line.
+  const empty = /^\r?\n/.exec(afterLead);
+  if (empty) return { type: 'part', lead, headers: '', gap: empty[0], body: afterLead.slice(empty[0].length) };
+  const gap = /\r?\n\r?\n/.exec(afterLead);
+  if (!gap) return { type: 'part', lead, headers: afterLead, gap: '', body: '' };
+  return {
+    type: 'part',
+    lead,
+    headers: afterLead.slice(0, gap.index),
+    gap: gap[0],
+    body: afterLead.slice(gap.index + gap[0].length),
+  };
+}
+
+/**
+ * `text` cut into pieces that join back into exactly `text`; `undefined`
+ * when not one delimiter line for `boundary` is in it. A delimiter counts
+ * only at the start of the text or of a line, as the RFC has it.
+ */
+export function parseMultipart(text: string, boundary: string): MultipartPiece[] | undefined {
+  const delimiter = new RegExp(`(?:^|\\r?\\n)--${escapeRegExp(boundary)}(--)?`, 'g');
+  const pieces: MultipartPiece[] = [];
+  let position = 0;
+  let closed = false;
+  for (const match of text.matchAll(delimiter)) {
+    const start = match.index;
+    const before = text.slice(position, start);
+    if (pieces.length === 0) {
+      if (before !== '') pieces.push({ type: 'preamble', text: before });
+    } else {
+      pieces.push(splitPart(before));
+    }
+    pieces.push({ type: 'delimiter', text: match[0] });
+    position = start + match[0].length;
+    if (match[1] !== undefined) {
+      closed = true;
+      break;
+    }
+  }
+  if (pieces.length === 0) return undefined;
+  const rest = text.slice(position);
+  if (closed) {
+    if (rest !== '') pieces.push({ type: 'epilogue', text: rest });
+  } else if (rest !== '') {
+    // Cut off before the closing delimiter: the last part is whatever was captured of it.
+    pieces.push(splitPart(rest));
+  }
+  return pieces;
+}
+
+/** The pieces joined back into a body. */
+export function joinMultipart(pieces: readonly MultipartPiece[]): string {
+  return pieces
+    .map((piece) => (piece.type === 'part' ? `${piece.lead}${piece.headers}${piece.gap}${piece.body}` : piece.text))
+    .join('');
+}
+
+/** One header line of a part. */
+export interface PartHeader {
+  name: string;
+  value: string;
+}
+
+/** The header lines of a part (folded continuation lines joined to the line before). */
+export function partHeaders(headers: string): PartHeader[] {
+  const result: PartHeader[] = [];
+  for (const line of headers.split(/\r?\n/)) {
+    if (/^[ \t]/.test(line) && result.length > 0) {
+      result[result.length - 1]!.value += ` ${line.trim()}`;
+      continue;
+    }
+    const colon = line.indexOf(':');
+    if (colon <= 0) continue;
+    result.push({ name: line.slice(0, colon).trim().toLowerCase(), value: line.slice(colon + 1).trim() });
+  }
+  return result;
+}
+
+/** A parameter (`name`, `filename`) of a Content-Disposition value, quoted or not. */
+export function dispositionParam(disposition: string, param: string): string | undefined {
+  const match = new RegExp(`;\\s*${escapeRegExp(param)}\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|([^\\s;]+))`, 'i').exec(
+    disposition,
+  );
+  return match?.[1]?.replace(/\\(.)/g, '$1') ?? match?.[2];
+}

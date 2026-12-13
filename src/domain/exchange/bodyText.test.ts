@@ -80,3 +80,33 @@ describe('decodeBody', () => {
     expect(decodeBody(Buffer.from('nope'), { 'content-encoding': 'gzip' }).decodeError).toBeDefined();
   });
 });
+
+describe('decodeBody on multipart', () => {
+  const type = { 'content-type': 'multipart/form-data; boundary=b' } as IncomingHttpHeaders;
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0xff, 0xfe]);
+
+  it('keeps the text parts of an upload readable and shows a binary file as its size', () => {
+    const body = Buffer.concat([
+      Buffer.from('--b\r\nContent-Disposition: form-data; name="title"\r\n\r\nHéllo\r\n'),
+      Buffer.from('--b\r\nContent-Disposition: form-data; name="f"; filename="é.png"\r\n\r\n'),
+      png,
+      Buffer.from('\r\n--b--\r\n'),
+    ]);
+    expect(decodeBody(body, type)).toEqual({
+      kind: 'multipart',
+      text:
+        '--b\r\nContent-Disposition: form-data; name="title"\r\n\r\nHéllo\r\n' +
+        '--b\r\nContent-Disposition: form-data; name="f"; filename="é.png"\r\n\r\n[binary, 14 bytes]\r\n--b--\r\n',
+    });
+  });
+
+  it('reads a multipart body with no boundary it can split on as text', () => {
+    const headers = { 'content-type': 'multipart/related' } as IncomingHttpHeaders;
+    expect(decodeBody(Buffer.from('a=1'), headers)).toEqual({ kind: 'multipart', text: 'a=1' });
+    expect(decodeBody(Buffer.from('no delimiter here'), type)).toEqual({
+      kind: 'multipart',
+      text: 'no delimiter here',
+    });
+    expect(decodeBody(png, headers)).toEqual({ kind: 'binary' });
+  });
+});
