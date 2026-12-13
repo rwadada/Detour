@@ -3,7 +3,13 @@ import { pageNewestFirst } from '../../domain/exchange/exchangePage';
 import type { ExchangeSummary } from '../../domain/exchange/exchangeSummary';
 import { createFingerprint } from '../../domain/exchange/redaction';
 import type { ControlApi, ExchangeSearch, SessionHealth } from './controlApi';
-import { decodeCursor, encodeCursor, InvalidCursorError, searchExchanges } from './searchExchanges';
+import {
+  decodeCursor,
+  encodeCursor,
+  InvalidCursorError,
+  searchExchanges,
+  UnredactedSearchError,
+} from './searchExchanges';
 
 const view = { redact: true, fingerprint: createFingerprint(Buffer.alloc(32, 1)) };
 
@@ -52,6 +58,7 @@ function fakeApi(live: ExchangeSummary[], history: ExchangeSummary[] | undefined
       return {
         exchanges: page.items,
         hasMore: page.hasMore,
+        ...(params.redacted ? { match: 'redacted' as const } : {}),
         ...(page.next ? { next: { before: page.next.startedAt, beforeId: page.next.id } } : {}),
       };
     },
@@ -84,7 +91,7 @@ describe('searchExchanges', () => {
     expect(result.items[0]?.url).toMatch(/api_key=\[REDACTED/);
     expect(result.source).toBe('live');
     expect(result.oldestAvailable).toBe(150);
-    expect(calls[0]).toEqual({ source: 'live', limit: 2, q: 'status:5xx', since: 1, until: 999 });
+    expect(calls[0]).toEqual({ source: 'live', limit: 2, q: 'status:5xx', since: 1, until: 999, redacted: true });
     const rest = await searchExchanges(api, { cursor: result.nextCursor!, limit: 2 }, view);
     expect(ids(rest.items)).toEqual(['l1']);
     expect(rest.nextCursor).toBeUndefined();
@@ -162,5 +169,20 @@ describe('searchExchanges', () => {
     const { calls, api } = fakeApi(many, undefined);
     await searchExchanges(api, { limit: 1000 }, view);
     expect(calls[0]?.limit).toBe(100);
+  });
+
+  it('asks for redacted matching only with redaction on', async () => {
+    const { api, calls } = fakeApi([summary('l1', 100)], undefined);
+    await searchExchanges(api, { query: 'body:x' }, { ...view, redact: false });
+    expect(calls[0]?.redacted).toBeUndefined();
+  });
+
+  it('returns nothing from a session that matched unredacted text', async () => {
+    const { api } = fakeApi([summary('l1', 100)], undefined);
+    const older = {
+      ...api,
+      searchExchanges: async (p: ExchangeSearch) => ({ ...(await api.searchExchanges(p)), match: undefined }),
+    };
+    await expect(searchExchanges(older, { query: 'body:x' }, view)).rejects.toBeInstanceOf(UnredactedSearchError);
   });
 });
