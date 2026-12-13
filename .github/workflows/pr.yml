@@ -41,8 +41,9 @@ jobs:
   # Everything `verify` doesn't already cover of the supported range (issue
   # #210): `engines.node` is >=22.12 and macOS is the main target (Homebrew,
   # `detour setup --target mac`, lsof-based client lookup), so run the
-  # behavioural suites on Node 24 (ubuntu) and on macOS for both ends of the
-  # range. Static checks (format/lint/typecheck/dep-cruise/dup-check) don't
+  # behavioural suites on each newer LTS line (24, and 26 — Active LTS since
+  # October 2026) on ubuntu, and on macOS for the floor and each of those
+  # lines. Static checks (format/lint/typecheck/dep-cruise/dup-check) don't
   # depend on the platform, so they stay in `verify` only.
   compat:
     name: compat (${{ matrix.os }}, node ${{ matrix.node }})
@@ -53,10 +54,14 @@ jobs:
         include:
           - os: ubuntu-latest
             node: "24"
+          - os: ubuntu-latest
+            node: "26"
           - os: macos-latest
             node: "22.12.0"
           - os: macos-latest
             node: "24"
+          - os: macos-latest
+            node: "26"
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
