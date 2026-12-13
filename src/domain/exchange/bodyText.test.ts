@@ -100,6 +100,21 @@ describe('decodeBody on multipart', () => {
     });
   });
 
+  it('lets go of a cut character only in the last part of a body cut off before its end', () => {
+    const stray = Buffer.from([0x61, 0xc3]);
+    const whole = Buffer.concat([Buffer.from('--b\r\n\r\n'), stray, Buffer.from('\r\n--b--')]);
+    expect(decodeBody(whole, type).text).toBe('--b\r\n\r\n[binary, 2 bytes]\r\n--b--');
+    const cut = Buffer.concat([Buffer.from('--b\r\n\r\n'), stray]);
+    expect(decodeBody(cut, type).text).toBe('--b\r\n\r\na');
+  });
+
+  it('reads the first Content-Type when it came twice', () => {
+    const twice = {
+      'content-type': ['multipart/form-data; boundary=b', 'text/plain'],
+    } as unknown as IncomingHttpHeaders;
+    expect(decodeBody(Buffer.from('--b\r\n\r\nx\r\n--b--'), twice).kind).toBe('multipart');
+  });
+
   it('is not read as JSON because of a JSON type parameter', () => {
     const headers = { 'content-type': 'multipart/related; boundary=b; type="application/json"' } as IncomingHttpHeaders;
     expect(decodeBody(Buffer.from('--b\r\n\r\n{}\r\n--b--'), headers).kind).toBe('multipart');

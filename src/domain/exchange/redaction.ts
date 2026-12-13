@@ -322,75 +322,173 @@ function jsonTokenText(token: string): string {
 }
 
 /** A string literal (its closing quote optional, as in a body cut off mid-string), or a run of anything that isn't JSON punctuation or space. */
-const JSON_TOKEN = /"(?:[^"\\]|\\.)*(?:"|\\?$)|[^\s{}[\],:"]+/y;
+const JSON_TOKEN = /"(?:[^"\\]|\\[\s\S])*(?:"|\\?$)|[^\s{}[\],:"]+/y;
+const JSON_WORDS = ['true', 'false', 'null'];
+const JSON_NUMBER = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+const JSON_NUMBER_START = /^-?\d*(?:\.\d*)?(?:[eE][+-]?\d*)?$/;
+
+/** A whole JSON number or literal, or (`atEnd`, for a body cut off by the capture cap) the start of one. */
+function isJsonLiteral(token: string, atEnd: boolean): boolean {
+  if (JSON_WORDS.includes(token) || JSON_NUMBER.test(token)) return true;
+  return atEnd && (JSON_NUMBER_START.test(token) || JSON_WORDS.some((word) => word.startsWith(token)));
+}
+
+/** What an object or array expects next: a member name, the colon after it, a value, or a comma / its closer. */
+type ScanExpect = 'key' | 'colon' | 'value' | 'next';
 
 /** An object or array the scanner is inside. */
 interface ScanFrame {
   object: boolean;
   /** Under a sensitive key, so every value in it is a secret. */
   sensitive: boolean;
-  /** (Objects) the next token is a member name, not a value. */
-  expectKey: boolean;
+  expect: ScanExpect;
+  /** Nothing read in it yet, so it may close straight away. */
+  empty: boolean;
   /** (Objects) the member being read has a sensitive name. */
   keySensitive: boolean;
 }
 
+/** One pass of `redactJsonText`: where it is in the text, what it has written, and the containers it is inside. */
+class JsonScan {
+  private readonly stack: ScanFrame[] = [];
+  out = '';
+
+  constructor(
+    private readonly text: string,
+    private readonly fingerprint: Fingerprint,
+  ) {}
+
+  private get top(): ScanFrame | undefined {
+    return this.stack.at(-1);
+  }
+
+  /** At a place a value may start: the top level (where newline-delimited values follow one another), or after `[`, `,` or `:`. */
+  private atValue(): boolean {
+    const top = this.top;
+    return top === undefined || top.expect === 'value';
+  }
+
+  private valueSensitive(): boolean {
+    const top = this.top;
+    return top !== undefined && (top.sensitive || (top.object && top.keySensitive));
+  }
+
+  /** A value just ended in the current container. */
+  private valueDone(): void {
+    const top = this.top;
+    if (top) {
+      top.expect = 'next';
+      top.empty = false;
+    }
+  }
+
+  /** Reads one punctuation character; `false` when JSON can't have it there. */
+  private punctuation(ch: string): boolean {
+    const top = this.top;
+    if (ch === '{' || ch === '[') {
+      if (!this.atValue()) return false;
+      const object = ch === '{';
+      this.stack.push({
+        object,
+        sensitive: this.valueSensitive(),
+        expect: object ? 'key' : 'value',
+        empty: true,
+        keySensitive: false,
+      });
+      return true;
+    }
+    if (ch === '}' || ch === ']') {
+      if (top === undefined || top.object !== (ch === '}') || !(top.expect === 'next' || top.empty)) return false;
+      this.stack.pop();
+      this.valueDone();
+      return true;
+    }
+    if (ch === ',') {
+      if (top?.expect !== 'next') return false;
+      top.expect = top.object ? 'key' : 'value';
+      top.keySensitive = false;
+      return true;
+    }
+    // ':'
+    if (top?.expect !== 'colon') return false;
+    top.expect = 'value';
+    return true;
+  }
+
+  /** Reads one string or bare token starting at `start`; `false` when JSON can't have it there. */
+  private token(token: string, atEnd: boolean): boolean {
+    const top = this.top;
+    const isString = token.startsWith('"');
+    if (top?.object && top.expect === 'key') {
+      if (!isString) return false;
+      top.keySensitive = isSensitiveFieldName(jsonTokenText(token), 'json');
+      top.expect = 'colon';
+      top.empty = false;
+      this.out += token;
+      return true;
+    }
+    if (!this.atValue()) return false;
+    if (!isString && !isJsonLiteral(token, atEnd)) return false;
+    this.out +=
+      this.valueSensitive() && !JSON_WORDS.includes(token)
+        ? JSON.stringify(redactedMarker(jsonTokenText(token), this.fingerprint))
+        : token;
+    this.valueDone();
+    return true;
+  }
+
+  /** The whole text redacted, or `undefined` as soon as it turns out not to be JSON. */
+  run(): string | undefined {
+    const { text } = this;
+    let i = 0;
+    while (i < text.length) {
+      const ch = text[i]!;
+      if ('{}[],:'.includes(ch)) {
+        if (!this.punctuation(ch)) return undefined;
+        this.out += ch;
+        i++;
+      } else if (/\s/.test(ch)) {
+        this.out += ch;
+        i++;
+      } else {
+        JSON_TOKEN.lastIndex = i;
+        const token = JSON_TOKEN.exec(text)?.[0];
+        if (token === undefined) return undefined;
+        i += token.length;
+        if (!this.token(token, i === text.length)) return undefined;
+      }
+    }
+    return this.out;
+  }
+}
+
 /**
  * The fallback for JSON that doesn't parse: a body cut off by the capture
- * cap (its secrets are still there to leak), newline-delimited JSON, or JSON
- * that is a little off (unquoted names). Walks the text keeping track of
- * which object member it is in, and replaces every string or number under a
- * sensitive name — at any depth below it, as the parsed path does — leaving
- * every other character as it was.
+ * cap (its secrets are still there to leak), or newline-delimited JSON.
+ * Walks the text keeping track of which object member it is in, and
+ * replaces every string or number under a sensitive name — at any depth
+ * below it, as the parsed path does — leaving every other character as it
+ * was. `undefined` when the text isn't JSON values (cut off or not) after
+ * all, such as a log line that happens to start with `[`.
  */
-function redactJsonText(text: string, fingerprint: Fingerprint): string {
-  const stack: ScanFrame[] = [];
-  const valueSensitive = (): boolean => {
-    const top = stack.at(-1);
-    return top !== undefined && (top.sensitive || (top.object && !top.expectKey && top.keySensitive));
-  };
-  let out = '';
-  let i = 0;
-  while (i < text.length) {
-    const ch = text[i]!;
-    const top = stack.at(-1);
-    if (ch === '{' || ch === '[') {
-      stack.push({ object: ch === '{', sensitive: valueSensitive(), expectKey: ch === '{', keySensitive: false });
-    } else if (ch === '}' || ch === ']') {
-      stack.pop();
-    } else if (ch === ',' || ch === ':') {
-      if (top?.object) top.expectKey = ch === ',';
-    } else if (!/\s/.test(ch)) {
-      JSON_TOKEN.lastIndex = i;
-      const token = JSON_TOKEN.exec(text)![0];
-      i += token.length;
-      if (top?.object && top.expectKey) {
-        top.keySensitive = isSensitiveFieldName(jsonTokenText(token), 'json');
-        out += token;
-      } else if (valueSensitive() && !/^(?:true|false|null)$/.test(token)) {
-        out += JSON.stringify(redactedMarker(jsonTokenText(token), fingerprint));
-      } else {
-        out += token;
-      }
-      continue;
-    }
-    out += ch;
-    i++;
-  }
-  return out;
+function redactJsonText(text: string, fingerprint: Fingerprint): string | undefined {
+  return new JsonScan(text, fingerprint).run();
 }
 
 /**
  * JSON text with the values of sensitive fields replaced. JSON with nothing
  * to redact comes back exactly as it was; JSON with something redacted is
  * re-serialized (compact), which also normalizes numbers beyond `Number`'s
- * precision elsewhere in it. An object or array that doesn't parse goes
- * through `redactJsonText`; any other text that doesn't parse (an error page
- * sent as JSON) has no field names to go by and is withheld.
+ * precision elsewhere in it. Text that doesn't parse goes through
+ * `redactJsonText`, and is withheld when that finds it isn't JSON after all
+ * (an error page sent as JSON).
  */
 function redactJson(text: string, fingerprint: Fingerprint): RedactedBody {
   const parsed = parseJson(text);
-  if (!parsed.ok) return startsLikeJson(text) ? { text: redactJsonText(text, fingerprint) } : { withheld: true };
+  if (!parsed.ok) {
+    const scanned = redactJsonText(text, fingerprint);
+    return scanned === undefined ? { withheld: true } : { text: scanned };
+  }
   const redacted = { count: 0 };
   const result = redactJsonValue(parsed.value, false, fingerprint, redacted);
   return { text: redacted.count === 0 ? text : JSON.stringify(result) };
@@ -407,6 +505,9 @@ function redactJsonOr(text: string, fingerprint: Fingerprint, whenWithheld: stri
   return 'text' in result ? result.text : whenWithheld;
 }
 
+/** An HTTP header name (RFC 9110 `token`). */
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
 /** Header lines of a multipart part, the value of each sensitive one replaced, folded continuation lines included. */
 function redactPartHeaderLines(headers: string, fingerprint: Fingerprint): string {
   let inSensitive = false;
@@ -422,7 +523,13 @@ function redactPartHeaderLines(headers: string, fingerprint: Fingerprint): strin
           : line;
       }
       const colon = line.indexOf(':');
-      inSensitive = colon > 0 && isSensitiveHeaderName(line.slice(0, colon).trim());
+      const name = colon === -1 ? '' : line.slice(0, colon);
+      // A line that isn't a header (in a part cut off before its blank line, it may be the value) is not shown.
+      if (!HEADER_NAME.test(name)) {
+        inSensitive = true;
+        return line === '' ? line : withheldMarker(line, fingerprint);
+      }
+      inSensitive = isSensitiveHeaderName(name);
       if (!inSensitive) return line;
       const value = line.slice(colon + 1);
       const gap = /^[ \t]*/.exec(value)![0];
@@ -471,6 +578,11 @@ function redactMultipart(text: string, contentType: string, fingerprint: Fingerp
       case 'delimiter':
         return piece;
       case 'part':
+        // With no blank line after its headers, a part that isn't the last (cut off) one is malformed: what reads as
+        // its headers may be its value, so none of it is shown.
+        if (piece.gap === '' && piece !== pieces.at(-1)) {
+          return { ...piece, headers: piece.headers === '' ? '' : withheldMarker(piece.headers, fingerprint) };
+        }
         return {
           ...piece,
           headers: redactPartHeaderLines(piece.headers, fingerprint),

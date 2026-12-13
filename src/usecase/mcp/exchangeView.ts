@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import type { ExchangeSource } from './controlApi';
-import { decodeBody, type BodyKind } from '../../domain/exchange/bodyText';
+import { decodeBody, firstHeader, type BodyKind } from '../../domain/exchange/bodyText';
 import { toExchangeSummary, type ExchangeSummary } from '../../domain/exchange/exchangeSummary';
 import {
   parseJson,
@@ -106,7 +106,7 @@ export function bodyText(
   if (decoded.text === undefined || !options.redact) return decoded;
   // JSON and form by the kind decodeBody settled on (it also sniffs JSON with no telling Content-Type), so the two
   // always agree; anything else by its own Content-Type, which multipart needs for its boundary.
-  const contentType = REDACT_AS[decoded.kind] ?? headerText(headers?.['content-type']);
+  const contentType = REDACT_AS[decoded.kind] ?? firstHeader(headers?.['content-type']);
   const redacted = redactBody(decoded.text, contentType, options.fingerprint);
   if ('text' in redacted) return { ...decoded, text: redacted.text };
   return { kind: decoded.kind, withheld: true };
@@ -117,10 +117,6 @@ const REDACT_AS: Partial<Record<BodyKind, string>> = {
   json: 'application/json',
   form: 'application/x-www-form-urlencoded',
 };
-
-function headerText(value: string | string[] | undefined): string | undefined {
-  return Array.isArray(value) ? value.join(', ') : value;
-}
 
 interface BodyInput {
   base64: string | undefined;

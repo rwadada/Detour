@@ -253,7 +253,7 @@ describe('redactBody', () => {
 
   it('sniffs JSON when there is no content type, and withholds text that is not JSON', () => {
     expect(JSON.parse(bodyText('[{"otp":"9999"}]', undefined))).toEqual([{ otp: marker('9999') }]);
-    expect(bodyText('{"note": oops', 'application/json')).toBe('{"note": oops');
+    expect(redactBody('{"note": oops', 'application/json', fp)).toEqual({ withheld: true });
     expect(redactBody('password=x', undefined, fp)).toEqual({ withheld: true });
   });
 
@@ -327,14 +327,33 @@ describe('redactBody on JSON that does not parse', () => {
     );
   });
 
-  it('reads unquoted member names, keeps literals, and copes with a string cut off after a backslash', () => {
-    expect(bodyText('{password: hunter2, remember: true, secret: null}', 'application/json')).toBe(
-      `{password: ${JSON.stringify(marker('hunter2'))}, remember: true, secret: null}`,
+  it('keeps literals, copes with a string cut off after a backslash, and reads escaped line breaks', () => {
+    expect(bodyText('{"password": true, "secret": null, "pin": 12', 'application/json')).toBe(
+      `{"password": true, "secret": null, "pin": ${JSON.stringify(marker('12'))}`,
     );
     expect(bodyText('{"token":"ab\\', 'application/json')).toMatch(/^\{"token":"\[REDACTED len=\d+ fp=[0-9a-f]{8}\]"$/);
-    expect(bodyText('{"note":"a \\"quoted\\" ], token", "ok": 1}]}', 'application/json')).toBe(
-      '{"note":"a \\"quoted\\" ], token", "ok": 1}]}',
+    expect(bodyText('{"note":"a \\"quoted\\" ], token", "ok": 1, "token": "x\\\ny', 'application/json')).toBe(
+      `{"note":"a \\"quoted\\" ], token", "ok": 1, "token": ${JSON.stringify(marker('x\\\ny'))}`,
     );
+    expect(bodyText('[1, tr', 'application/json')).toBe('[1, tr');
+  });
+
+  it('withholds text that only looks like JSON at the start', () => {
+    for (const text of [
+      '[INFO] Authorization: Bearer abc',
+      '{name} said hi',
+      '{password: hunter2}',
+      '{"a":1}]',
+      '{"a" "b"}',
+      '[1,,2]',
+      '{"a":1,}',
+      '[1 2]',
+      '{"a":tru}',
+      ': x',
+    ]) {
+      expect(redactBody(text, 'application/json', fp), text).toEqual({ withheld: true });
+    }
+    expect(bodyText('[]\n{}\n"s"\n', undefined)).toBe('[]\n{}\n"s"\n');
   });
 });
 
@@ -443,6 +462,19 @@ describe('redactBody on multipart', () => {
     );
   });
 
+  it('takes only a whole delimiter line as a delimiter', () => {
+    const body = `${field('a', '1\r\n--XyZW\r\n--XyZ-x')}--XyZ--`;
+    expect(bodyText(body, type)).toBe(body);
+  });
+
+  it('withholds a part with no blank line after its headers, unless it is the last one, cut off', () => {
+    const malformed = '--XyZ\r\nContent-Disposition: form-data; name="password"\r\nhunter2';
+    expect(bodyText(`${malformed}\r\n--XyZ--`, type)).toBe(`--XyZ\r\n${withheld(malformed.slice(7))}\r\n--XyZ--`);
+    expect(bodyText(malformed, type)).toBe(
+      `--XyZ\r\nContent-Disposition: form-data; name="password"\r\n${withheld('hunter2')}`,
+    );
+  });
+
   it('withholds a multipart body with no boundary, or one that does not split on it', () => {
     expect(redactBody(field('password', 'x'), 'multipart/form-data', fp)).toEqual({ withheld: true });
     expect(redactBody('password=x', type, fp)).toEqual({ withheld: true });
@@ -450,14 +482,16 @@ describe('redactBody on multipart', () => {
 });
 
 describe('redactBody on an event stream', () => {
-  it('redacts JSON data lines, keeps event, id and retry, and withholds other values', () => {
+  it('redacts JSON data lines, keeps event, id and retry, and withholds other values (a [DONE] sentinel too)', () => {
     const stream =
       'retry: 3000\nevent: token\nid: 7\ndata: {"access_token":"a","delta":"hi"}\n\n' +
-      ': keep-alive\r\ndata: [DONE]\r\ndata:plain words\r\ndata\r\nUnauthorized\r\ndata: {"token": oops';
+      ': keep-alive\r\ndata: [DONE]\r\ndata:plain words\r\ndata\r\nUnauthorized\r\ndata: {"token": "cut' +
+      '\ndata: [INFO] Bearer abc';
     expect(bodyText(stream, 'text/event-stream; charset=utf-8')).toBe(
       `retry: 3000\nevent: token\nid: 7\ndata: ${JSON.stringify({ access_token: marker('a'), delta: 'hi' })}\n\n` +
-        `: ${withheld('keep-alive')}\r\ndata: [DONE]\r\ndata:${withheld('plain words')}\r\ndata\r\n` +
-        `${withheld('Unauthorized')}\r\ndata: {"token": ${JSON.stringify(marker('oops'))}`,
+        `: ${withheld('keep-alive')}\r\ndata: ${withheld('[DONE]')}\r\ndata:${withheld('plain words')}\r\ndata\r\n` +
+        `${withheld('Unauthorized')}\r\ndata: {"token": ${JSON.stringify(marker('cut'))}` +
+        `\ndata: ${withheld('[INFO] Bearer abc')}`,
     );
   });
 });

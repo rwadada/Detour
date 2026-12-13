@@ -28,6 +28,11 @@ function headerText(value: Header): string | undefined {
   return Array.isArray(value) ? value.join(', ') : value;
 }
 
+/** A header that should come once (Content-Type): its first value when it came more than once. */
+export function firstHeader(value: Header): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
 /**
  * Reverses one coding. The capture cap often cuts a compressed body short, so
  * each decoder flushes what it has instead of failing on a stream that never
@@ -71,11 +76,12 @@ export function decompressBody(bytes: Buffer, contentEncoding: string | undefine
 /**
  * `bytes` as UTF-8, or `undefined` when they aren't. A body cut off by the
  * capture cap can end part-way through a character, so up to three trailing
- * bytes are let go before giving up.
+ * bytes are let go before giving up — unless `cutOff` is false (bytes known
+ * to be whole, such as a part followed by another).
  */
-export function utf8Text(bytes: Buffer): string | undefined {
+export function utf8Text(bytes: Buffer, cutOff = true): string | undefined {
   const decoder = new TextDecoder('utf-8', { fatal: true });
-  for (let drop = 0; drop <= Math.min(3, bytes.length); drop++) {
+  for (let drop = 0; drop <= Math.min(cutOff ? 3 : 0, bytes.length); drop++) {
     try {
       return decoder.decode(bytes.subarray(0, bytes.length - drop));
     } catch {
@@ -115,7 +121,7 @@ export function decodeBody(bytes: Buffer, headers: Readonly<IncomingHttpHeaders>
   } catch (err) {
     return { kind: 'binary', decodeError: err instanceof Error ? err.message : String(err) };
   }
-  const contentType = headerText(headers?.['content-type']);
+  const contentType = firstHeader(headers?.['content-type']);
   const declared = kindFromContentType(contentType);
   if (declared === 'grpc') return { kind: 'grpc' };
   if (declared === 'multipart') {
@@ -150,10 +156,11 @@ function multipartText(bytes: Buffer, boundary: string | undefined): string | un
   if (pieces === undefined) return undefined;
   const utf8 = (latin1: string) => Buffer.from(latin1, 'latin1').toString('utf8');
   return joinMultipart(
-    pieces.map((piece) => {
+    pieces.map((piece, index) => {
       if (piece.type !== 'part') return { ...piece, text: utf8(piece.text) };
       const body = Buffer.from(piece.body, 'latin1');
-      const text = utf8Text(body);
+      // Only the last part of a body with no closing delimiter can have been cut off mid-character.
+      const text = utf8Text(body, index === pieces.length - 1);
       return {
         ...piece,
         lead: utf8(piece.lead),

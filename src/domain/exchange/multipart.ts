@@ -49,8 +49,7 @@ function escapeRegExp(text: string): string {
 
 /** `rest` (what follows a delimiter) as a part: the end of the delimiter line, the headers, the blank line, the body. */
 function splitPart(rest: string): MultipartPart {
-  const leadMatch = /^[ \t]*(?:\r?\n|$)/.exec(rest)!;
-  const lead = leadMatch[0];
+  const lead = /^[ \t]*(?:\r?\n|$)/.exec(rest)?.[0] ?? '';
   const afterLead = rest.slice(lead.length);
   // No header lines at all: the blank line comes straight after the delimiter line.
   const empty = /^\r?\n/.exec(afterLead);
@@ -72,7 +71,8 @@ function splitPart(rest: string): MultipartPart {
  * only at the start of the text or of a line, as the RFC has it.
  */
 export function parseMultipart(text: string, boundary: string): MultipartPiece[] | undefined {
-  const delimiter = new RegExp(`(?:^|\\r?\\n)--${escapeRegExp(boundary)}(--)?`, 'g');
+  // Only a whole delimiter line: `--frontier2` is not a delimiter for `frontier`.
+  const delimiter = new RegExp(`(?:^|\\r?\\n)--${escapeRegExp(boundary)}(--)?(?=[ \\t]*(?:\\r?\\n|$))`, 'g');
   const pieces: MultipartPiece[] = [];
   let position = 0;
   let closed = false;
