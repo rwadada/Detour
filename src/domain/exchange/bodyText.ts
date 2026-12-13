@@ -91,9 +91,14 @@ function looksLikeText(text: string): boolean {
   return controls <= text.length / 100;
 }
 
+/** The media type of a Content-Type (`multipart/related`), lowercase, without its parameters — a `type="application/json"` parameter must not make a multipart body JSON. */
+export function mediaType(contentType: string): string {
+  return contentType.split(';')[0]!.trim().toLowerCase();
+}
+
 function kindFromContentType(contentType: string | undefined): BodyKind | undefined {
   if (contentType === undefined) return undefined;
-  const type = contentType.toLowerCase();
+  const type = mediaType(contentType);
   if (type.startsWith('application/grpc')) return 'grpc';
   if (/[/+]json\b/.test(type)) return 'json';
   if (isMultipartType(type)) return 'multipart';
@@ -126,6 +131,11 @@ export function decodeBody(bytes: Buffer, headers: Readonly<IncomingHttpHeaders>
 /** What a part that isn't text (an uploaded image, say) is shown as in place of its bytes. */
 export function binaryPartPlaceholder(size: number): string {
   return `[binary, ${size} bytes]`;
+}
+
+/** Whether `text` is exactly what `binaryPartPlaceholder` makes. */
+export function isBinaryPartPlaceholder(text: string): boolean {
+  return /^\[binary, \d+ bytes\]$/.test(text);
 }
 
 /**

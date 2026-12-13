@@ -10,6 +10,7 @@ import {
   type MultipartPart,
   type MultipartPiece,
 } from './multipart';
+import { isBinaryPartPlaceholder, mediaType } from './bodyText';
 
 /**
  * Hiding credentials in captured traffic before it leaves Detour's own
@@ -383,32 +384,49 @@ function redactJsonText(text: string, fingerprint: Fingerprint): string {
  * JSON text with the values of sensitive fields replaced. JSON with nothing
  * to redact comes back exactly as it was; JSON with something redacted is
  * re-serialized (compact), which also normalizes numbers beyond `Number`'s
- * precision elsewhere in it. Text that doesn't parse goes through
- * `redactJsonText`.
+ * precision elsewhere in it. An object or array that doesn't parse goes
+ * through `redactJsonText`; any other text that doesn't parse (an error page
+ * sent as JSON) has no field names to go by and is withheld.
  */
-function redactJson(text: string, fingerprint: Fingerprint): string {
+function redactJson(text: string, fingerprint: Fingerprint): RedactedBody {
   const parsed = parseJson(text);
-  if (!parsed.ok) return redactJsonText(text, fingerprint);
+  if (!parsed.ok) return startsLikeJson(text) ? { text: redactJsonText(text, fingerprint) } : { withheld: true };
   const redacted = { count: 0 };
   const result = redactJsonValue(parsed.value, false, fingerprint, redacted);
-  return redacted.count === 0 ? text : JSON.stringify(result);
+  return { text: redacted.count === 0 ? text : JSON.stringify(result) };
 }
 
-/** Text that is a JSON object or array. */
-function isJsonText(text: string): boolean {
-  return /^\s*[{[]/.test(text) && parseJson(text).ok;
+/** Text that opens with an object or an array (after a byte order mark or spaces). */
+function startsLikeJson(text: string): boolean {
+  return /^\s*[{[]/.test(text);
 }
 
-/** Header lines of a multipart part, the value of each sensitive one replaced. */
+/** `redactJson`'s text, or `whenWithheld` when it withholds. */
+function redactJsonOr(text: string, fingerprint: Fingerprint, whenWithheld: string): string {
+  const result = redactJson(text, fingerprint);
+  return 'text' in result ? result.text : whenWithheld;
+}
+
+/** Header lines of a multipart part, the value of each sensitive one replaced, folded continuation lines included. */
 function redactPartHeaderLines(headers: string, fingerprint: Fingerprint): string {
+  let inSensitive = false;
   return headers
     .split(/(\r?\n)/)
     .map((line, index) => {
+      if (index % 2 === 1) return line;
+      const space = /^[ \t]*/.exec(line)![0];
+      if (space !== '') {
+        // A folded continuation of the header above it.
+        return inSensitive && line.length > space.length
+          ? `${space}${redactedMarker(line.slice(space.length), fingerprint)}`
+          : line;
+      }
       const colon = line.indexOf(':');
-      if (index % 2 === 1 || colon <= 0 || !isSensitiveHeaderName(line.slice(0, colon).trim())) return line;
+      inSensitive = colon > 0 && isSensitiveHeaderName(line.slice(0, colon).trim());
+      if (!inSensitive) return line;
       const value = line.slice(colon + 1);
-      const space = /^[ \t]*/.exec(value)![0];
-      return `${line.slice(0, colon + 1)}${space}${redactedMarker(value.slice(space.length), fingerprint)}`;
+      const gap = /^[ \t]*/.exec(value)![0];
+      return `${line.slice(0, colon + 1)}${gap}${redactedMarker(value.slice(gap.length), fingerprint)}`;
     })
     .join('');
 }
@@ -417,24 +435,27 @@ function redactPartHeaderLines(headers: string, fingerprint: Fingerprint): strin
  * The body of one part of a multipart body:
  *
  * - a part whose name is sensitive (by the form rules) → fingerprinted marker;
- * - a plain form field (no file name, no Content-Type other than
+ * - a plain form field (a name, no file name, no Content-Type other than
  *   `text/plain`) → shown, like the value of a non-sensitive form parameter,
  *   with JSON in it redacted by the JSON rules;
  * - anything else (an uploaded file, a part with its own Content-Type) → as
  *   `redactBody` would treat a body of that type, and withheld when it
  *   can't be redacted field by field.
+ *
+ * A binary part arrives as `bodyText`'s `[binary, N bytes]`, which shows
+ * nothing and is kept as it is.
  */
 function redactPartBody(part: MultipartPart, fingerprint: Fingerprint): string {
-  if (part.body === '') return part.body;
+  if (part.body === '' || isBinaryPartPlaceholder(part.body)) return part.body;
   const headers = partHeaders(part.headers);
   const header = (name: string) => headers.find((h) => h.name === name)?.value;
   const disposition = header('content-disposition') ?? '';
   const name = dispositionParam(disposition, 'name');
-  const isFile = dispositionParam(disposition, 'filename') !== undefined || /;\s*filename\*/i.test(disposition);
+  const isFile = dispositionParam(disposition, 'filename') !== undefined;
   const type = header('content-type');
   if (name !== undefined && isSensitiveFieldName(name, 'param')) return redactedMarker(part.body, fingerprint);
-  if (!isFile && (type === undefined || /^\s*text\/plain\b/i.test(type))) {
-    return isJsonText(part.body) ? redactJson(part.body, fingerprint) : part.body;
+  if (name !== undefined && !isFile && (type === undefined || mediaType(type) === 'text/plain')) {
+    return startsLikeJson(part.body) ? redactJsonOr(part.body, fingerprint, part.body) : part.body;
   }
   const inner = redactBody(part.body, type ?? 'application/octet-stream', fingerprint);
   return 'text' in inner ? inner.text : withheldMarker(part.body, fingerprint);
@@ -465,17 +486,21 @@ function redactMultipart(text: string, contentType: string, fingerprint: Fingerp
 
 /** SSE fields that carry no payload: the event type, the event id, the reconnection delay. */
 const EVENT_STREAM_PLAIN_FIELDS: ReadonlySet<string> = new Set(['event', 'id', 'retry']);
+/** Every field an event stream has. */
+const EVENT_STREAM_FIELDS: ReadonlySet<string> = new Set([...EVENT_STREAM_PLAIN_FIELDS, 'data']);
 
 /** One line of a `text/event-stream` body (see `redactEventStream`). */
 function redactEventLine(line: string, fingerprint: Fingerprint): string {
   const colon = line.indexOf(':');
-  if (colon === -1) return line; // A field with an empty value.
+  // A field name alone (a field with an empty value), or a line of something that isn't an event stream at all.
+  if (colon === -1) return line === '' || EVENT_STREAM_FIELDS.has(line) ? line : withheldMarker(line, fingerprint);
   const field = line.slice(0, colon);
   const prefix = line.slice(0, line[colon + 1] === ' ' ? colon + 2 : colon + 1);
   const value = line.slice(prefix.length);
   if (value === '' || EVENT_STREAM_PLAIN_FIELDS.has(field)) return line;
-  if (field === 'data' && /^\s*[{[]/.test(value)) return `${prefix}${redactJson(value, fingerprint)}`;
-  return `${prefix}${withheldMarker(value, fingerprint)}`;
+  const withheld = withheldMarker(value, fingerprint);
+  if (field === 'data' && startsLikeJson(value)) return `${prefix}${redactJsonOr(value, fingerprint, withheld)}`;
+  return `${prefix}${withheld}`;
 }
 
 /**
@@ -492,8 +517,8 @@ function redactEventStream(text: string, fingerprint: Fingerprint): string {
 }
 
 function isJsonType(contentType: string | undefined, text: string): boolean {
-  if (contentType !== undefined) return /[/+]json\b/i.test(contentType);
-  return /^\s*[{[]/.test(text);
+  if (contentType !== undefined) return /[/+]json\b/.test(mediaType(contentType));
+  return startsLikeJson(text);
 }
 
 /** What `redactBody` makes of a body: its text with secrets replaced, or `withheld` when it can't tell secrets from the rest. */
@@ -514,13 +539,12 @@ export type RedactedBody = { text: string } | { withheld: true };
  */
 export function redactBody(text: string, contentType: string | undefined, fingerprint: Fingerprint): RedactedBody {
   if (text.trim() === '') return { text };
-  if (contentType !== undefined && /application\/x-www-form-urlencoded/i.test(contentType)) {
-    return { text: redactFormEncoded(text, fingerprint) };
-  }
-  if (isMultipartType(contentType)) return redactMultipart(text, contentType!, fingerprint);
-  if (contentType !== undefined && /^\s*text\/event-stream\b/i.test(contentType)) {
-    return { text: redactEventStream(text, fingerprint) };
-  }
-  if (isJsonType(contentType, text) || isJsonText(text)) return { text: redactJson(text, fingerprint) };
+  const type = contentType === undefined ? undefined : mediaType(contentType);
+  if (type === 'application/x-www-form-urlencoded') return { text: redactFormEncoded(text, fingerprint) };
+  if (isMultipartType(type)) return redactMultipart(text, contentType!, fingerprint);
+  if (type === 'text/event-stream') return { text: redactEventStream(text, fingerprint) };
+  if (isJsonType(contentType, text)) return redactJson(text, fingerprint);
+  // JSON sent under some vaguer type (text/plain) still has field names to go by; anything else doesn't.
+  if (startsLikeJson(text) && parseJson(text).ok) return redactJson(text, fingerprint);
   return { withheld: true };
 }

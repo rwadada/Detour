@@ -299,6 +299,11 @@ describe('redactBody', () => {
     expect(redactBody('<a><password>x</password></a>', 'application/soap+xml', fp)).toEqual({ withheld: true });
   });
 
+  it('withholds text sent as JSON that is not an object or array, and keeps a JSON scalar', () => {
+    expect(redactBody('<html>Invalid token: abc</html>', 'application/json', fp)).toEqual({ withheld: true });
+    expect(bodyText('"just a string"', 'application/json')).toBe('"just a string"');
+  });
+
   it('reads JSON sent under another type by the JSON rules, and keeps an empty body', () => {
     expect(JSON.parse(bodyText('{"password":"x"}', 'text/plain'))).toEqual({ password: marker('x') });
     expect(redactBody('{"password": x', 'text/html', fp)).toEqual({ withheld: true });
@@ -412,6 +417,32 @@ describe('redactBody on multipart', () => {
     );
   });
 
+  it('reads a part name given only in its extended form, and keeps a binary part placeholder', () => {
+    const disposition = `Content-Disposition: form-data; name*=UTF-8''client%5Fsecret`;
+    const binary = part('Content-Disposition: form-data; name="f"; filename="a.png"', '[binary, 9 bytes]');
+    expect(bodyText(`${part(disposition, 's3')}${binary}--XyZ--`, type)).toBe(
+      `${part(disposition, marker('s3'))}${binary}--XyZ--`,
+    );
+  });
+
+  it('redacts a JSON field cut off by the capture cap, and every line of a folded sensitive header', () => {
+    const cut = `--XyZ\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n{"password":"hun`;
+    expect(bodyText(cut, type)).toBe(
+      `--XyZ\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n{"password":${JSON.stringify(marker('hun'))}`,
+    );
+    const name = 'Content-Disposition: form-data; name="n"';
+    const folded = part(`${name}\r\nAuthorization: Bearer\r\n eyJ.sig\r\nX-Other: 1\r\n\tstill`, 'v');
+    const redactedHeaders = `${name}\r\nAuthorization: ${marker('Bearer')}\r\n ${marker('eyJ.sig')}\r\nX-Other: 1\r\n\tstill`;
+    expect(bodyText(`${folded}--XyZ--`, type)).toBe(`${part(redactedHeaders, 'v')}--XyZ--`);
+  });
+
+  it('is not read as JSON because of a JSON type parameter', () => {
+    const related = `${part('Content-Type: application/json', '{"a":1}')}${part('Content-Type: text/plain', 'api_key=abc')}--XyZ--`;
+    expect(bodyText(related, 'multipart/related; boundary=XyZ; type="application/json"')).toBe(
+      `${part('Content-Type: application/json', '{"a":1}')}${part('Content-Type: text/plain', withheld('api_key=abc'))}--XyZ--`,
+    );
+  });
+
   it('withholds a multipart body with no boundary, or one that does not split on it', () => {
     expect(redactBody(field('password', 'x'), 'multipart/form-data', fp)).toEqual({ withheld: true });
     expect(redactBody('password=x', type, fp)).toEqual({ withheld: true });
@@ -422,10 +453,11 @@ describe('redactBody on an event stream', () => {
   it('redacts JSON data lines, keeps event, id and retry, and withholds other values', () => {
     const stream =
       'retry: 3000\nevent: token\nid: 7\ndata: {"access_token":"a","delta":"hi"}\n\n' +
-      ': keep-alive\r\ndata: [DONE]\r\ndata:plain words\r\ndata\r\n';
+      ': keep-alive\r\ndata: [DONE]\r\ndata:plain words\r\ndata\r\nUnauthorized\r\ndata: {"token": oops';
     expect(bodyText(stream, 'text/event-stream; charset=utf-8')).toBe(
       `retry: 3000\nevent: token\nid: 7\ndata: ${JSON.stringify({ access_token: marker('a'), delta: 'hi' })}\n\n` +
-        `: ${withheld('keep-alive')}\r\ndata: [DONE]\r\ndata:${withheld('plain words')}\r\ndata\r\n`,
+        `: ${withheld('keep-alive')}\r\ndata: [DONE]\r\ndata:${withheld('plain words')}\r\ndata\r\n` +
+        `${withheld('Unauthorized')}\r\ndata: {"token": ${JSON.stringify(marker('oops'))}`,
     );
   });
 });

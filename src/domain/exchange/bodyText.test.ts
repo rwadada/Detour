@@ -100,6 +100,11 @@ describe('decodeBody on multipart', () => {
     });
   });
 
+  it('is not read as JSON because of a JSON type parameter', () => {
+    const headers = { 'content-type': 'multipart/related; boundary=b; type="application/json"' } as IncomingHttpHeaders;
+    expect(decodeBody(Buffer.from('--b\r\n\r\n{}\r\n--b--'), headers).kind).toBe('multipart');
+  });
+
   it('reads a multipart body with no boundary it can split on as text', () => {
     const headers = { 'content-type': 'multipart/related' } as IncomingHttpHeaders;
     expect(decodeBody(Buffer.from('a=1'), headers)).toEqual({ kind: 'multipart', text: 'a=1' });

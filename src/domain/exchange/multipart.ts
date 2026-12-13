@@ -130,10 +130,31 @@ export function partHeaders(headers: string): PartHeader[] {
   return result;
 }
 
-/** A parameter (`name`, `filename`) of a Content-Disposition value, quoted or not. */
-export function dispositionParam(disposition: string, param: string): string | undefined {
+function plainParam(disposition: string, param: string): string | undefined {
   const match = new RegExp(`;\\s*${escapeRegExp(param)}\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|([^\\s;]+))`, 'i').exec(
     disposition,
   );
   return match?.[1]?.replace(/\\(.)/g, '$1') ?? match?.[2];
+}
+
+/** `UTF-8''client%5Fsecret` (RFC 8187) → `client_secret`; the text after the language tag as it is when it doesn't decode. */
+function decodeExtendedValue(value: string): string {
+  const encoded = value.slice(value.indexOf("'", value.indexOf("'") + 1) + 1);
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return encoded;
+  }
+}
+
+/**
+ * A parameter (`name`, `filename`) of a Content-Disposition value, quoted or
+ * not, or its extended form (`name*=UTF-8''…`) decoded when that is all
+ * there is.
+ */
+export function dispositionParam(disposition: string, param: string): string | undefined {
+  const plain = plainParam(disposition, param);
+  if (plain !== undefined) return plain;
+  const extended = plainParam(disposition, `${param}*`);
+  return extended === undefined ? undefined : decodeExtendedValue(extended);
 }

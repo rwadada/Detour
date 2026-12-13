@@ -204,7 +204,7 @@ describe('viewExchange', () => {
     expect(text).not.toContain('t0k');
     expect(text).toMatch(/name="access_token"\r\n\r\n\[REDACTED len=3 fp=[0-9a-f]{8}\]\r\n/);
     expect(text).toContain('name="caption"\r\n\r\nhi\r\n');
-    expect(text).toMatch(/filename="a\.jpg"\r\n\r\n\[WITHHELD len=\d+ fp=[0-9a-f]{8}\]\r\n--b--/);
+    expect(text).toContain('filename="a.jpg"\r\n\r\n[binary, 6 bytes]\r\n--b--');
     const off = viewExchange(exchange, 'live', { parts: ['request'], maxBodyChars: 1000 }, plain);
     expect(off.request?.body?.text).toContain('t0k');
     expect(off.request?.body?.text).toContain('filename="a.jpg"\r\n\r\n[binary, 6 bytes]\r\n');
