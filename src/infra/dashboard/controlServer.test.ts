@@ -3,7 +3,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CapturedExchange } from '../../domain/exchange/types';
 import type { Rule } from '../../domain/rules/types';
 import { RuleEngine } from '../../usecase/ruleEngine';
@@ -534,16 +534,20 @@ describe('control API (issue #212)', () => {
       });
 
       it('starts a history scan at `until` rather than at the newest row', async () => {
-        const items = Array.from({ length: 6000 }, (_, i) =>
-          exchange({ id: `r${String(i).padStart(4, '0')}`, startedAt: i }),
+        const items = Array.from({ length: 20 }, (_, i) =>
+          exchange({ id: `r${String(i).padStart(2, '0')}`, startedAt: i }),
         );
-        await start({ historyStore: openStore(items) });
+        const history = openStore(items);
+        const query = vi.spyOn(history, 'query');
+        await start({ historyStore: history });
         const page = await call('GET', '/exchanges?source=history&until=10&limit=2');
-        expect(ids(page)).toEqual(['r0010', 'r0009']);
-        expect(page.json.next).toEqual({ before: 9, beforeId: 'r0009' });
+        expect(ids(page)).toEqual(['r10', 'r09']);
+        expect(page.json.next).toEqual({ before: 9, beforeId: 'r09' });
+        // SQLite is asked for rows from `until` down, not from the newest row.
+        expect(query.mock.calls[0]?.[0]).toMatchObject({ before: 11, beforeId: '' });
         // A cursor newer than `until` still starts at `until`; an older one wins.
-        expect(ids(await call('GET', '/exchanges?source=history&until=10&limit=1&before=5000'))).toEqual(['r0010']);
-        expect(ids(await call('GET', '/exchanges?source=history&until=10&limit=1&before=5'))).toEqual(['r0004']);
+        expect(ids(await call('GET', '/exchanges?source=history&until=10&limit=1&before=15'))).toEqual(['r10']);
+        expect(ids(await call('GET', '/exchanges?source=history&until=10&limit=1&before=5'))).toEqual(['r04']);
       });
 
       it('finds an exchange by id in the history once it is gone from the live backlog', async () => {
