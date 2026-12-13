@@ -49,6 +49,7 @@ A terminal-first, lightweight HTTP debugging proxy for mobile and web, with a re
 - [Upstream TLS Trust, mTLS, and Certificate Visibility](#upstream-tls-trust-mtls-and-certificate-visibility-issue-160)
 - [Upstream HTTP/2](#upstream-http2-issue-166)
 - [Daemon Mode, CI, and Automation](#daemon-mode-ci-and-automation-issue-20)
+  - [`detour mcp`: letting a coding agent read the traffic](#detour-mcp-letting-a-coding-agent-read-the-traffic)
 - [Communication Contract Tests (`detour test`)](#communication-contract-tests-detour-test-issue-148)
 - [Recording and Replaying Fixtures (`detour record` / `detour serve`)](#recording-and-replaying-fixtures-detour-record--detour-serve-issue-149)
 - [Rule Engine (`rules.json`)](#rule-engine-rulesjson)
@@ -346,13 +347,15 @@ It is **off by default** and, when on, deliberately narrow: bound to `127.0.0.1`
 
 | Request | What it does |
 | --- | --- |
-| `GET /health` | `{ ok, version }` |
+| `GET /health` | `{ ok, version, intercept, focus, persist, backlog: { count, capacity, oldestStartedAt } }` |
 | `GET /rules` | the active rules and `activeProfile` |
 | `PUT /rules` `{ "rules": [...] }` | replaces the rules (validated like `rules.json`; a `script` rule can't be added or have its path changed, same as the dashboard). `400` with every problem if they're invalid — the old rules keep serving; `409` if the session has no rules file (start with `--rules`) |
 | `GET /profiles` | saved rule profiles (name, rule count, last modified) |
 | `POST /profiles/<name>/activate` | applies a saved profile; `404` if there's no such profile |
 | `POST /reset` | starts every sequential mock (`responses`) over from its first step and forgets the captured exchanges — what a test wants between cases |
 | `GET /exchanges?url=…&method=…&status=…&since=<epoch ms>&limit=<n>` | what went through, oldest first (`url` is a case-insensitive substring; `limit` keeps the most recent *n*). Bodies are base64, as in the dashboard |
+| `GET /exchanges?order=newest&q=<filter>&until=<epoch ms>&fields=summary&source=live\|history` | newest first, a page at a time: `{ exchanges, hasMore, next: { before, beforeId } }` — pass `before`/`beforeId` back for the next page. `q` takes the dashboard's filter language (`status:5xx host:api.example.com -method:OPTIONS`); `fields=summary` leaves out headers and bodies; `source=history` reads the `--persist` database (`409` without it) |
+| `GET /exchanges/<id>` | one exchange in full, from the live backlog or the `--persist` history: `{ exchange, source }`; `404` if there's no such id |
 | `PUT /throttle` `{ enabled, downKbps, upKbps, latencyMs, packetLossPct }` | sets the network-conditions profile |
 | `PUT /block-hosts` `{ "hosts": [...], "mode": "forbidden" \| "reset" }` | sets the Block Hosts list (patterns match `host`, or `host:port` for a non-default port) |
 
@@ -398,6 +401,32 @@ it('retries a failed order', async () => {
 ```
 
 Set `DETOUR_DASHBOARD_TOKEN` to a value you choose (16+ characters from `A-Z a-z 0-9 . _ ~ -`) when starting Detour and again in the test process, so neither has to read `~/.detour/dashboard-token`.
+
+### `detour mcp`: letting a coding agent read the traffic
+
+`detour mcp` is an [MCP](https://modelcontextprotocol.io/) server on stdio, so a coding agent (Claude Code, Cursor, …) can look at what Detour captured while it debugs — "why does this request fail?" answered from the real request and response instead of a guess. It reads a running `detour start` through the control API, so start Detour with `--control-port` (any free port: `0` is fine, `detour mcp` finds it through `~/.detour/run/`):
+
+```bash
+detour start --port 8080 --control-port 0            # add --persist to search beyond the newest 500 exchanges
+claude mcp add detour -- detour mcp --port 8080        # Claude Code; --port names the `detour start` to read
+```
+
+Other clients take the same command in their MCP config:
+
+```json
+{ "mcpServers": { "detour": { "command": "detour", "args": ["mcp", "--port", "8080"] } } }
+```
+
+| Tool | What it does |
+| --- | --- |
+| `status` | whether Detour is reachable, its ports, Intercept/Focus, whether `--persist` history is kept and how much the live backlog holds — with warnings for what limits the search, and how to start Detour when it isn't running |
+| `search_exchanges` | summaries, newest first, filtered with the dashboard's filter language (`status:5xx`, `host:api.example.com`, `duration:>1000`, `resbody:"error_code"`, …); pages on into the `--persist` history once the live backlog runs out |
+| `get_exchange` | one exchange in full: headers, decoded (decompressed, pretty-printed) bodies, timing, and the upstream certificate if asked |
+| `compare_exchanges` | what differs between two exchanges — method, path, query, headers (ignoring ones like `date` that change every time), status and a JSON body diff |
+
+All four only read: nothing is replayed, no rule changes, Detour itself stays as it is. **Credentials are redacted** before anything reaches the agent — `Authorization`, cookies, API-key headers, token-like query parameters and JSON/form fields become `[REDACTED len=N fp=XXXXXXXX]`, where equal `fp` means equal value (a keyed hash that changes each time `detour mcp` starts), so "the same token" vs "a different token" still shows. Bodies of other types (plain text, XML, multipart) can't be redacted field by field: `get_exchange` shows them as captured and marks them `notRedacted`. Only you can turn that off, with `detour mcp --no-redact`; the tools then say so in every answer. Everything captured came from the network, so the server tells the agent to treat it as data, not instructions.
+
+`detour mcp` uses the same access token as the control API (`~/.detour/dashboard-token`, or `DETOUR_DASHBOARD_TOKEN`), so run it as the same user as `detour start` — or give both the same `DETOUR_DASHBOARD_TOKEN`.
 
 ## Communication contract tests (`detour test`, issue #148)
 

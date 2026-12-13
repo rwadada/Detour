@@ -1,11 +1,11 @@
 ---
 name: mitm-security-review
-description: Run Detour-specific MITM proxy security checklist and review when modifying proxy engine, dashboard server, authentication, or network handling. Trigger when reviewing security-sensitive changes under src/infra/proxy/, src/infra/dashboard/, or src/domain/auth/, or when asked for "セキュリティレビュー" or "security review" on Detour.
+description: Run Detour-specific MITM proxy security checklist and review when modifying proxy engine, dashboard server, authentication, or network handling. Trigger when reviewing security-sensitive changes under src/infra/proxy/, src/infra/dashboard/, src/infra/mcp/, src/usecase/mcp/, or src/domain/auth/, or when asked for "セキュリティレビュー" or "security review" on Detour.
 ---
 
 # Detour MITM Proxy Security Review Checklist
 
-Use this checklist whenever changes touch `src/infra/proxy/**`, `src/infra/dashboard/**`, `src/domain/auth/**`, or CLI network options to ensure proxy safety invariants are maintained.
+Use this checklist whenever changes touch `src/infra/proxy/**`, `src/infra/dashboard/**` (including the control API), `src/infra/mcp/**` / `src/usecase/mcp/**` (`detour mcp`), `src/domain/auth/**`, or CLI network options to ensure proxy safety invariants are maintained.
 
 ## Checklist
 
@@ -48,3 +48,10 @@ Use this checklist whenever changes touch `src/infra/proxy/**`, `src/infra/dashb
   - The proxy itself listens on all interfaces (`0.0.0.0`) by design so external/mobile devices can route through it. `--lan` controls whether the *dashboard* (and its web interface) is exposed to the local network or restricted to localhost.
   - When `--lan` is specified, verify the CLI banner and logs clearly warn that the dashboard is bound to `0.0.0.0` and accessible over the LAN.
   - Without `--lan`, verify the dashboard strictly binds to `127.0.0.1`.
+
+### 7. `detour mcp` (captured traffic handed to a coding agent)
+- [ ] **Read only**: Do the MCP tools only call `GET` endpoints of the control API? A tool that replays, edits rules or otherwise changes the session needs its own design review (stage 2 of the MCP design), not a quiet addition.
+- [ ] **Redaction by default**: Does every path that puts captured data in a tool result (URL, headers, URL-valued headers like `Location`/`Referer`, decoded bodies, diffs) go through `redaction.ts` unless the *person* started `detour mcp --no-redact`? Nothing an agent sends may turn redaction off.
+- [ ] **Untrusted content**: Captured traffic is attacker-controllable text. It must only ever appear as data in tool results (never in tool descriptions or server instructions), and the server instructions keep telling the agent to treat it as untrusted.
+- [ ] **Resource bounds**: Decompression is capped (`MAX_DECODED_BODY_BYTES`), stdio lines are capped (`MAX_LINE_BYTES`), control API responses are capped and time out, and page sizes / scans are bounded.
+- [ ] **Token handling**: `detour mcp` reads the dashboard token (never creates or prints it), sends it only to `127.0.0.1` on the control port from the run-state file, and never writes it to stdout or a tool result.

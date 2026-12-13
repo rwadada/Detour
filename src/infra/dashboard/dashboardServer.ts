@@ -39,7 +39,7 @@ import {
 import type { UpdateService } from '../../domain/update/updateService';
 import { parseClientMessage } from '../../domain/dashboard/clientMessage';
 import { createControlDeps } from './controlBridge';
-import { startControlServer, type ControlServerHandle } from './controlServer';
+import { startControlServer, type ControlDeps, type ControlServerHandle } from './controlServer';
 import type { AdbReverseWatcher } from '../adb/adbReverseWatcher';
 import { createDashboardAdbReverse } from './dashboardAdbReverse';
 import { createDashboardAuth } from './dashboardAuth';
@@ -974,8 +974,25 @@ interface ListenDashboardDeps {
   setBoundPort: (port: number) => void;
 }
 
+/** What the control API (issue #212) reads and drives in this session. */
+function controlDepsFor(deps: ListenDashboardDeps): ControlDeps {
+  const { options, eventBus, state, ruleEngineHolder } = deps;
+  return createControlDeps({
+    eventBus,
+    getRuleEngine: ruleEngineHolder.get,
+    ensureRuleEngine: ruleEngineHolder.ensure,
+    profiles: () => options.ruleProfileStore,
+    backlog: state.backlog,
+    backlogCapacity: options.backlogSize ?? DEFAULT_BACKLOG_SIZE,
+    historyStore: options.historyStore,
+    getInterceptState: state.getInterceptState,
+    getFocusState: state.getFocusState,
+    version: options.version,
+  });
+}
+
 function listenDashboardServer(deps: ListenDashboardDeps): Promise<DashboardServerHandle> {
-  const { options, host, httpServer, wss, eventBus, state, services, ruleEngineHolder } = deps;
+  const { options, host, httpServer, wss, eventBus, state, services } = deps;
   return new Promise((resolve, reject) => {
     httpServer.on('error', reject);
     httpServer.listen(options.port, host, () => {
@@ -1026,17 +1043,7 @@ function listenDashboardServer(deps: ListenDashboardDeps): Promise<DashboardServ
         reject(new Error('The control API needs an access token'));
         return;
       }
-      startControlServer(
-        { port: options.controlPort, token: options.accessToken },
-        createControlDeps({
-          eventBus,
-          getRuleEngine: ruleEngineHolder.get,
-          ensureRuleEngine: ruleEngineHolder.ensure,
-          profiles: () => options.ruleProfileStore,
-          backlog: state.backlog,
-          version: options.version,
-        }),
-      ).then(
+      startControlServer({ port: options.controlPort, token: options.accessToken }, controlDepsFor(deps)).then(
         (control) => resolve(buildHandle(control)),
         (err: unknown) => {
           // The dashboard is already listening; release it so the caller is

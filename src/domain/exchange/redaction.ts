@@ -280,7 +280,8 @@ function redactJsonValue(
   return value;
 }
 
-function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
+/** JSON text parsed, tolerating a leading BOM; `ok: false` when it isn't JSON. */
+export function parseJson(text: string): { ok: true; value: unknown } | { ok: false } {
   try {
     // A UTF-8 BOM is valid at the start of a JSON body but `JSON.parse` rejects it.
     return { ok: true, value: JSON.parse(text.replace(/^\uFEFF/, '')) };

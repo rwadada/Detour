@@ -1,6 +1,7 @@
 import { Command } from 'commander';
 import { registerCertCommand } from './commands/certCommand';
 import { registerConfigCommand } from './commands/configCommand';
+import { registerMcpCommand } from './commands/mcpCommand';
 import { registerProcessCommands } from './commands/processCommands';
 import { registerRecordCommand } from './commands/recordCommand';
 import { registerRulesCommands } from './commands/rulesCommand';
@@ -39,6 +40,7 @@ export function createCli(): Command {
   registerServeCommand(program);
   registerRulesCommands(program);
   registerUpdateCommand(program);
+  registerMcpCommand(program);
 
   return program;
 }

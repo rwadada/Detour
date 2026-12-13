@@ -2,13 +2,14 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tokensEqual } from '../../domain/auth/dashboardAccess';
 import { validateBlockHosts, validateThrottle } from '../../domain/dashboard/clientMessage';
-import type { BlockHostsState, CapturedExchange, ThrottleState, WireExchange } from '../../domain/exchange/types';
-import { toWireExchange } from '../../domain/exchange/wireExchange';
+import type { BlockHostsState, ThrottleState } from '../../domain/exchange/types';
 import type { RuleProfileSummary } from '../../domain/rules/profile';
 import type { Rule, RulesFile } from '../../domain/rules/types';
 import { validateRulesData } from '../../domain/rules/schema';
 import { findRejectedScriptWrites } from '../../domain/rules/scriptGate';
 import type { ReloadInfo } from '../../usecase/ruleEngine';
+import { getExchange, healthBody, listExchanges, type ExchangeSources } from './controlExchanges';
+import { HttpError } from './controlHttpError';
 
 /**
  * The control API (issue #212): a small REST interface so a test runner can
@@ -32,23 +33,19 @@ import type { ReloadInfo } from '../../usecase/ruleEngine';
  */
 
 /** What the control API needs from the running dashboard/proxy — supplied by `dashboardServer.ts`. */
-export interface ControlDeps {
+export interface ControlDeps extends ExchangeSources {
   /** The active rules file's engine, or `undefined` when the session has none (no `--rules`, nothing applied yet). */
   getRuleEngine(): RuleEngineLike | undefined;
   /** Provisions an engine when none exists yet (what `applyRuleProfile` does from the dashboard); may throw. */
   ensureRuleEngine(): RuleEngineLike | undefined;
   /** Saved rule profiles, or `undefined` when they are unavailable. */
   profiles(): ProfilesLike | undefined;
-  /** The captured exchanges, oldest first. */
-  exchanges(): CapturedExchange[];
   /** Forgets every captured exchange. */
   clearExchanges(): void;
   /** Applies a throttle profile and resolves with what the proxy then reports it is using. */
   setThrottle(state: ThrottleState): Promise<ThrottleState>;
   /** Applies a Block Hosts list and resolves with what the proxy then reports it is using. */
   setBlockHosts(state: BlockHostsState): Promise<BlockHostsState>;
-  /** The running Detour's version, for `GET /health`. */
-  version: string | undefined;
 }
 
 export interface RuleEngineLike {
@@ -78,15 +75,6 @@ export interface ControlServerHandle {
 }
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
-
-class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body);
@@ -161,37 +149,13 @@ function assertValidRules(rules: unknown): asserts rules is Rule[] {
   }
 }
 
-/** `?since=` as epoch milliseconds; `undefined` when absent, an `HttpError` when not a number. */
-function parseSince(value: string | null): number | undefined {
-  if (value === null || value === '') return undefined;
-  const n = Number(value);
-  if (!Number.isFinite(n)) throw new HttpError(400, '`since` must be a number of milliseconds since the epoch');
-  return n;
-}
-
-function parseLimit(value: string | null): number | undefined {
-  if (value === null || value === '') return undefined;
-  const n = Number(value);
-  if (!Number.isInteger(n) || n < 1) throw new HttpError(400, '`limit` must be a positive integer');
-  return n;
-}
-
-function filterExchanges(all: CapturedExchange[], query: URLSearchParams): WireExchange[] {
-  const since = parseSince(query.get('since'));
-  const limit = parseLimit(query.get('limit'));
-  const urlContains = query.get('url')?.toLowerCase();
-  const method = query.get('method')?.toUpperCase();
-  const status = query.get('status');
-  let matched = all.filter(
-    (e) =>
-      (since === undefined || e.startedAt >= since) &&
-      (urlContains === undefined || e.url.toLowerCase().includes(urlContains)) &&
-      (method === undefined || e.method.toUpperCase() === method) &&
-      (status === null || String(e.statusCode) === status),
-  );
-  // The most recent `limit`, still oldest-first — what an assertion reads.
-  if (limit !== undefined) matched = matched.slice(-limit);
-  return matched.map(toWireExchange);
+/** A percent-encoded path segment, or a 400 when it isn't valid percent-encoding. */
+function decodePathSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    throw new HttpError(400, `Malformed path segment: ${segment}`);
+  }
 }
 
 function activeRulesBody(engine: RuleEngineLike | undefined): { rules: readonly Rule[]; activeProfile: string | null } {
@@ -209,7 +173,7 @@ export async function startControlServer(
     const method = req.method ?? 'GET';
     const path = trimTrailingSlashes(url.pathname);
 
-    if (method === 'GET' && path === '/health') return sendJson(res, 200, { ok: true, version: deps.version ?? null });
+    if (method === 'GET' && path === '/health') return sendJson(res, 200, healthBody(deps));
 
     if (method === 'GET' && path === '/rules') return sendJson(res, 200, activeRulesBody(deps.getRuleEngine()));
 
@@ -235,7 +199,7 @@ export async function startControlServer(
 
     const activate = path.match(/^\/profiles\/([^/]+)\/activate$/);
     if (method === 'POST' && activate) {
-      const name = decodeURIComponent(activate[1]!);
+      const name = decodePathSegment(activate[1]!);
       const profiles = deps.profiles();
       if (!profiles) throw new HttpError(409, 'Rule profiles are unavailable');
       if (!profiles.list().some((p) => p.name === name)) throw new HttpError(404, `No rule profile named "${name}"`);
@@ -256,9 +220,11 @@ export async function startControlServer(
       return sendJson(res, 200, { ok: true });
     }
 
-    if (method === 'GET' && path === '/exchanges') {
-      return sendJson(res, 200, { exchanges: filterExchanges(deps.exchanges(), url.searchParams) });
-    }
+    if (method === 'GET' && path === '/exchanges') return sendJson(res, 200, listExchanges(deps, url.searchParams));
+
+    const oneExchange = path.match(/^\/exchanges\/([^/]+)$/);
+    if (method === 'GET' && oneExchange)
+      return sendJson(res, 200, getExchange(deps, decodePathSegment(oneExchange[1]!)));
 
     if (method === 'PUT' && path === '/throttle') {
       const body = await readJsonBody(req);

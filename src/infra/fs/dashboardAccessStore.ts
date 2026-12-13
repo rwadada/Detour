@@ -74,3 +74,16 @@ export function resolveDashboardToken(env: NodeJS.ProcessEnv = process.env, toke
   }
   return loadOrCreateDashboardToken(tokenPath);
 }
+
+/**
+ * The token a running `detour start` accepts, for a client on this machine
+ * (`detour mcp`): `DETOUR_DASHBOARD_TOKEN` when set, otherwise the persisted
+ * one. Unlike `resolveDashboardToken` it never creates a token or touches the
+ * file's permissions — a client has no business minting the secret — and it
+ * answers `undefined` when neither holds a usable token.
+ */
+export function readDashboardToken(env: NodeJS.ProcessEnv = process.env, tokenPath?: string): string | undefined {
+  const fromEnv = env.DETOUR_DASHBOARD_TOKEN;
+  if (fromEnv !== undefined && fromEnv !== '') return isValidDashboardToken(fromEnv) ? fromEnv : undefined;
+  return readValidToken(tokenPath ?? resolveDashboardTokenPath());
+}

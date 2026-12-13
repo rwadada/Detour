@@ -46,8 +46,9 @@ it doesn't see your conversation the way Claude Code's advisor does.
 - **UI changes need a screenshot** in the PR (the dashboard under `web/`),
   proving the change works in a real browser.
 - **Security-sensitive areas** (`src/infra/proxy/`, `src/infra/dashboard/`,
-  `src/domain/auth/`): follow the `mitm-security-review` skill. Don't describe
-  an unfixed vulnerability in a public issue or PR — see `SECURITY.md`.
+  `src/infra/mcp/`, `src/usecase/mcp/`, `src/domain/auth/`): follow the
+  `mitm-security-review` skill. Don't describe an unfixed vulnerability in a
+  public issue or PR — see `SECURITY.md`.
 - Project skills live in `.claude/skills/` (agy loads them through
   `.agents/skills.json`): `add-start-option`, `wire-format-change`,
   `detour-live-probe`, `mitm-security-review`, `architecture-inventory`,

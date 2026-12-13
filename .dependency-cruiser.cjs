@@ -12,9 +12,7 @@ module.exports = {
       name: 'no-orphans',
       severity: 'warn',
       comment: "A module nothing imports and that isn't an entry point is probably dead code.",
-      // filterExpression.ts has no importer inside this graph: the dashboard imports it (through
-      // its `@detour/domain/*` alias), and the CLI side starts to once the control API takes `?q=`.
-      from: { orphan: true, pathNot: ['\\.test\\.tsx?$', '^src/domain/exchange/filterExpression\\.ts$'] },
+      from: { orphan: true, pathNot: '\\.test\\.tsx?$' },
       to: {},
     },
   ],

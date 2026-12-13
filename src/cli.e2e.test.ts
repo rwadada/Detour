@@ -5731,6 +5731,134 @@ describe('control API (issue #212, CLI end-to-end)', () => {
 });
 
 /**
+ * `detour mcp`, end to end: an MCP client (a coding agent) talking JSON-RPC
+ * over stdio to `detour mcp`, which reads a real `detour start` through its
+ * control API — found through the run-state file by `--port`, as an agent's
+ * MCP config would name it.
+ */
+describe('detour mcp (CLI end-to-end)', () => {
+  let detour: Awaited<ReturnType<typeof startDetourCliReady>> | undefined;
+  let echo: Awaited<ReturnType<typeof startEchoServer>> | undefined;
+
+  afterEach(async () => {
+    await detour?.kill();
+    await echo?.close();
+    detour = undefined;
+    echo = undefined;
+  });
+
+  interface ToolAnswer {
+    result?: { content: Array<{ text: string }>; structuredContent?: Record<string, unknown>; isError?: boolean };
+    error?: { code: number };
+  }
+
+  /** Runs `detour mcp --port <port>` with `requests` on stdin (closed afterwards) and returns the answers by id. */
+  async function mcp(port: number, requests: unknown[], extraArgs: string[] = []): Promise<Map<number, ToolAnswer>> {
+    const input = [
+      { jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {} } },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      ...requests,
+    ]
+      .map((r) => JSON.stringify(r))
+      .join('\n');
+    const result = await runTsx(['src/cli.ts', 'mcp', '--port', String(port), ...extraArgs], {
+      cwd: REPO_ROOT,
+      reject: false,
+      input: `${input}\n`,
+      timeout: 30_000,
+      env: { DETOUR_DASHBOARD_TOKEN: E2E_DASHBOARD_TOKEN },
+    });
+    expect(result.exitCode).toBe(0);
+    const answers = new Map<number, ToolAnswer>();
+    for (const line of String(result.stdout)
+      .split('\n')
+      .filter((l) => l !== '')) {
+      const answer = JSON.parse(line) as ToolAnswer & { id: number };
+      answers.set(answer.id, answer);
+    }
+    return answers;
+  }
+
+  const call = (id: number, name: string, args: Record<string, unknown> = {}) => ({
+    jsonrpc: '2.0',
+    id,
+    method: 'tools/call',
+    params: { name, arguments: args },
+  });
+
+  it('starts and tells the agent how to start Detour when nothing runs on the port', async () => {
+    const port = await findFreePort();
+    const answers = await mcp(port, [
+      { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+      call(2, 'status'),
+      call(3, 'search_exchanges'),
+    ]);
+    expect(answers.get(0)?.result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'detour' } });
+    const tools = (answers.get(1)?.result as unknown as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
+    expect(tools).toEqual(['status', 'search_exchanges', 'get_exchange', 'compare_exchanges']);
+    expect(answers.get(2)?.result?.structuredContent).toMatchObject({ connected: false });
+    expect(answers.get(3)?.result?.isError).toBe(true);
+    expect(answers.get(3)?.result?.content[0]?.text).toContain(`detour start --port ${port} --control-port 0`);
+  }, 40_000);
+
+  it('searches, reads and compares captured traffic, with credentials redacted', async () => {
+    echo = await startEchoServer();
+    const port = await findFreePort();
+    detour = await startDetourCliReady([
+      '--port',
+      String(port),
+      '--dashboard-port',
+      '0',
+      '--control-port',
+      '0',
+      '--no-open',
+    ]);
+    expect(
+      (await requestThroughProxy(port, echo.port, '/ok?api_key=k1', { authorization: 'Bearer e2e-secret' })).status,
+    ).toBe(200);
+    expect(
+      (await requestThroughProxy(port, echo.port, '/other?api_key=k2', { authorization: 'Bearer e2e-secret' })).status,
+    ).toBe(200);
+
+    const first = await mcp(port, [
+      call(1, 'status'),
+      call(2, 'search_exchanges', { query: 'url:/ok' }),
+      call(3, 'search_exchanges'),
+    ]);
+    expect(first.get(1)?.result?.structuredContent).toMatchObject({ connected: true, proxyPort: port, persist: false });
+    const ok = first.get(2)?.result?.structuredContent as { items: Array<{ id: string; url: string }> };
+    expect(ok.items).toHaveLength(1);
+    expect(ok.items[0]?.url).toMatch(/\/ok\?api_key=\[REDACTED len=2 fp=[0-9a-f]{8}\]$/);
+    const all = first.get(3)?.result?.structuredContent as { items: Array<{ id: string }> };
+    expect(all.items.map((i) => i.id)).toEqual([expect.any(String), ok.items[0]?.id]);
+    const otherId = all.items[0]!.id;
+
+    const second = await mcp(port, [
+      call(1, 'get_exchange', { id: ok.items[0]!.id }),
+      call(2, 'compare_exchanges', { baseId: ok.items[0]!.id, targetId: otherId }),
+      call(3, 'get_exchange', { id: 'no-such-id' }),
+    ]);
+    const text = second.get(1)?.result?.content.at(-1)?.text ?? '';
+    expect(text).not.toContain('e2e-secret');
+    const exchange = second.get(1)?.result?.structuredContent as {
+      request: { headers: Record<string, string> };
+      response: { statusCode: number; body: { kind: string; text: string } };
+    };
+    expect(exchange.request.headers.authorization).toMatch(/^Bearer \[REDACTED len=10 fp=/);
+    expect(exchange.response.statusCode).toBe(200);
+    expect(exchange.response.body.kind).toBe('json');
+    const comparison = second.get(2)?.result?.structuredContent as { request: { path: string[] } };
+    expect(comparison.request.path).toEqual(['/ok', '/other']);
+    expect(second.get(3)?.result?.isError).toBe(true);
+
+    // `--no-redact` is the person's choice at startup, and the output says so.
+    const raw = await mcp(port, [call(1, 'get_exchange', { id: ok.items[0]!.id })], ['--no-redact']);
+    expect(raw.get(1)?.result?.content[0]?.text).toMatch(/Redaction is OFF/);
+    expect(raw.get(1)?.result?.content.at(-1)?.text).toContain('Bearer e2e-secret');
+  }, 60_000);
+});
+
+/**
  * `--adb-reverse`, end to end: a real `detour start` with a fake `adb` first on
  * PATH. The fake logs every call; `track-devices` answers with a device list (4
  * hex digits of length, then the list) and then stays open, like the real one.
