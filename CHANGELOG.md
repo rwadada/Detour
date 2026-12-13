@@ -1,5 +1,28 @@
 # Changelog
 
+## [2.7.0](https://github.com/rwadada/Detour/compare/v2.6.0...v2.7.0) (2026-12-13)
+
+
+### Features
+
+* **control:** add read endpoints for single exchanges, filtered and paged search ([ca089b3](https://github.com/rwadada/Detour/commit/ca089b39e9314638f6fa9e446b8c3710ca669690))
+* groundwork for the read-only MCP server (control port in run state, shared filter, redaction) ([9445ffd](https://github.com/rwadada/Detour/commit/9445ffdc6d4c5ad2f86fe3e87be01409455472f2))
+* **mcp:** add read-only `detour mcp` stdio server ([e04f405](https://github.com/rwadada/Detour/commit/e04f405727b27bbb2e19004a9e4750c43957744c))
+* **mcp:** read-only `detour mcp` server and control API read endpoints ([bda12c5](https://github.com/rwadada/Detour/commit/bda12c510ed6b828dac1dd2e3fdc1be14ef72aa9))
+
+
+### Bug Fixes
+
+* **mcp:** close gaps the local review found in body redaction ([0c341f5](https://github.com/rwadada/Detour/commit/0c341f5ca3fc4b673c73588ec782d69ecf0294dc))
+* **mcp:** keep history paging gap-free and mark bodies it cannot redact ([8fa7525](https://github.com/rwadada/Detour/commit/8fa7525ad16f60b244af0ac17949ecebc3031d7e))
+* **mcp:** match search filters against the redacted exchange ([8c78562](https://github.com/rwadada/Detour/commit/8c78562e043525908e98cb3faca2a9b291f88448))
+* **mcp:** match search filters against the redacted exchange ([889ee28](https://github.com/rwadada/Detour/commit/889ee2895a40d4ac262a8bab542905aac9923c33))
+* **mcp:** read multi-line SSE data as one value, and parse header params in order ([b8b7b5b](https://github.com/rwadada/Detour/commit/b8b7b5b3a193eb31c73fa259510077d088c19ab7))
+* **mcp:** redact multipart and event-stream bodies, withhold text it cannot redact ([29332df](https://github.com/rwadada/Detour/commit/29332df68a83d69529a0f74682c1a0c84ce2eeab))
+* **mcp:** redact multipart and event-stream bodies, withhold text it cannot redact ([28e5d19](https://github.com/rwadada/Detour/commit/28e5d19250cc0217aec2bc1cdcd3c8907f4126f7))
+* **mcp:** reuse redacted search views, and say what redacted search matches ([f15e033](https://github.com/rwadada/Detour/commit/f15e033c98c8bdb93be0f1fc6f58250a7151a359))
+* **mcp:** withhold text that only looks like JSON, and harden multipart splitting ([0c56ffc](https://github.com/rwadada/Detour/commit/0c56ffc2c5b9e96642312660910a58b0f7e5b738))
+
 ## [2.6.0](https://github.com/rwadada/Detour/compare/v2.5.1...v2.6.0) (2026-12-13)
 
 
