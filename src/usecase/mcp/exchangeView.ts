@@ -2,13 +2,8 @@ import type { IncomingHttpHeaders } from 'node:http';
 import type { ExchangeSource } from './controlApi';
 import { decodeBody, type BodyKind } from '../../domain/exchange/bodyText';
 import { toExchangeSummary, type ExchangeSummary } from '../../domain/exchange/exchangeSummary';
-import {
-  parseJson,
-  redactBody,
-  redactHeaderValues,
-  redactQuery,
-  type Fingerprint,
-} from '../../domain/exchange/redaction';
+import { redactedBodyText, redactedHeaders, type RedactedBodyText } from '../../domain/exchange/redactedView';
+import { parseJson, redactQuery, type Fingerprint } from '../../domain/exchange/redaction';
 import type { ExchangeTiming, UpstreamCertificate, WireExchange } from '../../domain/exchange/types';
 
 /**
@@ -26,7 +21,7 @@ export interface ViewOptions {
 
 export interface BodyView {
   kind: BodyKind;
-  /** The decoded body (redacted, JSON pretty-printed); absent for binary and gRPC. */
+  /** The decoded body (redacted, JSON pretty-printed); absent for binary and gRPC, and when `withheld`. */
   text?: string;
   /** Bytes on the wire, however much of it was captured. */
   size: number;
@@ -37,8 +32,8 @@ export interface BodyView {
   /** A keyed hash of the captured bytes — equal bodies compare equal within this `detour mcp` process, and only there. */
   fingerprint: string;
   decodeError?: string;
-  /** Redaction is on, but it only understands JSON and form bodies: this one (plain text, XML, multipart…) is shown as captured, credentials and all. */
-  notRedacted?: true;
+  /** Redaction is on and this body has no field names to redact by (plain text, HTML, XML…), so `text` is left out; `detour mcp --no-redact` shows it. */
+  withheld?: true;
 }
 
 /** Headers as `get_exchange` shows them. */
@@ -60,9 +55,6 @@ export interface ExchangeView {
 
 export type ExchangePart = 'request' | 'response' | 'timing' | 'certificate';
 
-/** Headers whose value is a URL that may carry a secret in its query (an OAuth redirect's `code`, a signed link). */
-const URL_HEADERS = new Set(['location', 'content-location', 'referer']);
-
 /** A URL with its sensitive query values redacted, when redaction is on. */
 export function viewUrl(url: string, options: ViewOptions): string {
   return options.redact ? redactQuery(url, options.fingerprint) : url;
@@ -74,15 +66,7 @@ export function viewHeaders(
   options: ViewOptions,
 ): Record<string, string | string[] | undefined> {
   if (!headers) return {};
-  if (!options.redact) return { ...headers };
-  const redacted = redactHeaderValues(headers, options.fingerprint);
-  for (const [name, value] of Object.entries(redacted)) {
-    if (!URL_HEADERS.has(name.toLowerCase()) || value === undefined) continue;
-    redacted[name] = Array.isArray(value)
-      ? value.map((v) => redactQuery(v, options.fingerprint))
-      : redactQuery(value, options.fingerprint);
-  }
-  return redacted;
+  return options.redact ? redactedHeaders(headers, options.fingerprint) : { ...headers };
 }
 
 export function viewSummary(exchange: WireExchange, options: ViewOptions): ExchangeSummary {
@@ -101,20 +85,10 @@ export function bodyText(
   base64: string,
   headers: Readonly<IncomingHttpHeaders> | undefined,
   options: ViewOptions,
-): { kind: BodyKind; text?: string; decodeError?: string; notRedacted?: true } {
-  const decoded = decodeBody(Buffer.from(base64, 'base64'), headers);
-  if (decoded.text === undefined || !options.redact) return decoded;
-  // By the kind decodeBody settled on (it also sniffs JSON with no telling Content-Type), so the two always agree.
-  const redactAs = REDACTABLE_AS[decoded.kind];
-  if (redactAs === undefined) return { ...decoded, notRedacted: true };
-  return { ...decoded, text: redactBody(decoded.text, redactAs, options.fingerprint) };
+): RedactedBodyText {
+  const bytes = Buffer.from(base64, 'base64');
+  return options.redact ? redactedBodyText(bytes, headers, options.fingerprint) : decodeBody(bytes, headers);
 }
-
-/** The body kinds `redactBody` understands, and the Content-Type it reads each as. */
-const REDACTABLE_AS: Partial<Record<BodyKind, string>> = {
-  json: 'application/json',
-  form: 'application/x-www-form-urlencoded',
-};
 
 interface BodyInput {
   base64: string | undefined;
@@ -129,7 +103,7 @@ function viewBody(input: BodyInput, maxChars: number, options: ViewOptions): Bod
     // Sent, but nothing captured (still in flight, or a passthrough tunnel).
     return { kind: 'binary', size: input.size, captureTruncated: true, outputTruncated: false, fingerprint: '' };
   }
-  const { kind, text, decodeError, notRedacted } = bodyText(input.base64, input.headers, options);
+  const { kind, text, decodeError, withheld } = bodyText(input.base64, input.headers, options);
   let full = text;
   if (full !== undefined && kind === 'json') full = prettyJson(full);
   const outputTruncated = full !== undefined && full.length > maxChars;
@@ -141,7 +115,7 @@ function viewBody(input: BodyInput, maxChars: number, options: ViewOptions): Bod
     outputTruncated,
     fingerprint: options.fingerprint(input.base64),
     ...(decodeError !== undefined ? { decodeError } : {}),
-    ...(notRedacted ? { notRedacted } : {}),
+    ...(withheld ? { withheld } : {}),
   };
 }
 

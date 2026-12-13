@@ -38,7 +38,11 @@ const exchange = (id: string, status: number): WireExchange => ({
 function fakeApi(overrides: Partial<ControlApi> = {}): ControlApi {
   return {
     health: async () => HEALTH,
-    searchExchanges: async () => ({ exchanges: [], hasMore: false }),
+    searchExchanges: async (params) => ({
+      exchanges: [],
+      hasMore: false,
+      ...(params.redacted ? { matched: 'redacted' as const } : {}),
+    }),
     getExchange: async (id) => {
       if (id === 'missing') throw new ControlApiError(404, 'No exchange with id "missing"');
       return { exchange: exchange(id, id === 'bad' ? 500 : 200), source: 'live' };

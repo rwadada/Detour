@@ -57,6 +57,7 @@ describe('decodeBody', () => {
       decodeBody(Buffer.from('<a/>'), { 'content-type': ['application/xml'] } as unknown as IncomingHttpHeaders).kind,
     ).toBe('text');
     expect(decodeBody(Buffer.from('hi'), { 'content-type': 'text/plain' }).kind).toBe('text');
+    expect(decodeBody(Buffer.from('{}\n{}\n'), { 'content-type': 'application/x-ndjson' }).kind).toBe('json');
     expect(decodeBody(Buffer.from([0, 0, 0, 0, 5]), { 'content-type': 'application/grpc+proto' })).toEqual({
       kind: 'grpc',
     });
@@ -78,5 +79,55 @@ describe('decodeBody', () => {
     expect(decoded.kind).toBe('binary');
     expect(decoded.decodeError).toMatch(/compress/);
     expect(decodeBody(Buffer.from('nope'), { 'content-encoding': 'gzip' }).decodeError).toBeDefined();
+  });
+});
+
+describe('decodeBody on multipart', () => {
+  const type = { 'content-type': 'multipart/form-data; boundary=b' } as IncomingHttpHeaders;
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0xff, 0xfe]);
+
+  it('keeps the text parts of an upload readable and shows a binary file as its size', () => {
+    const body = Buffer.concat([
+      Buffer.from('--b\r\nContent-Disposition: form-data; name="title"\r\n\r\nHéllo\r\n'),
+      Buffer.from('--b\r\nContent-Disposition: form-data; name="f"; filename="é.png"\r\n\r\n'),
+      png,
+      Buffer.from('\r\n--b--\r\n'),
+    ]);
+    expect(decodeBody(body, type)).toEqual({
+      kind: 'multipart',
+      text:
+        '--b\r\nContent-Disposition: form-data; name="title"\r\n\r\nHéllo\r\n' +
+        '--b\r\nContent-Disposition: form-data; name="f"; filename="é.png"\r\n\r\n[binary, 14 bytes]\r\n--b--\r\n',
+    });
+  });
+
+  it('lets go of a cut character only in the last part of a body cut off before its end', () => {
+    const stray = Buffer.from([0x61, 0xc3]);
+    const whole = Buffer.concat([Buffer.from('--b\r\n\r\n'), stray, Buffer.from('\r\n--b--')]);
+    expect(decodeBody(whole, type).text).toBe('--b\r\n\r\n[binary, 2 bytes]\r\n--b--');
+    const cut = Buffer.concat([Buffer.from('--b\r\n\r\n'), stray]);
+    expect(decodeBody(cut, type).text).toBe('--b\r\n\r\na');
+  });
+
+  it('reads the first Content-Type when it came twice', () => {
+    const twice = {
+      'content-type': ['multipart/form-data; boundary=b', 'text/plain'],
+    } as unknown as IncomingHttpHeaders;
+    expect(decodeBody(Buffer.from('--b\r\n\r\nx\r\n--b--'), twice).kind).toBe('multipart');
+  });
+
+  it('is not read as JSON because of a JSON type parameter', () => {
+    const headers = { 'content-type': 'multipart/related; boundary=b; type="application/json"' } as IncomingHttpHeaders;
+    expect(decodeBody(Buffer.from('--b\r\n\r\n{}\r\n--b--'), headers).kind).toBe('multipart');
+  });
+
+  it('reads a multipart body with no boundary it can split on as text', () => {
+    const headers = { 'content-type': 'multipart/related' } as IncomingHttpHeaders;
+    expect(decodeBody(Buffer.from('a=1'), headers)).toEqual({ kind: 'multipart', text: 'a=1' });
+    expect(decodeBody(Buffer.from('no delimiter here'), type)).toEqual({
+      kind: 'multipart',
+      text: 'no delimiter here',
+    });
+    expect(decodeBody(png, headers)).toEqual({ kind: 'binary' });
   });
 });

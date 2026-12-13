@@ -6,7 +6,9 @@ import {
   type ExchangeCursor,
 } from '../../domain/exchange/exchangePage';
 import { toExchangeSummary, type ExchangeSummary } from '../../domain/exchange/exchangeSummary';
-import { compileFilterQuery } from '../../domain/exchange/filterExpression';
+import { compileFilterQuery, type FilterableExchange } from '../../domain/exchange/filterExpression';
+import { createRedactedFilterView } from '../../domain/exchange/redactedView';
+import { createFingerprint } from '../../domain/exchange/redaction';
 import type { CapturedExchange, FocusState, InterceptState, WireExchange } from '../../domain/exchange/types';
 import { toWireExchange } from '../../domain/exchange/wireExchange';
 import { HttpError } from './controlHttpError';
@@ -17,7 +19,7 @@ import { HttpError } from './controlHttpError';
  * or the `--persist` history.
  *
  * `GET /exchanges` without any of the parameters added for `detour mcp`
- * (`q`, `fields`, `order`, `before`, `beforeId`, `source`, `until`) answers
+ * (`q`, `fields`, `order`, `before`, `beforeId`, `source`, `until`, `match`) answers
  * exactly as it always has — oldest first, full exchanges, `{ exchanges }`
  * only — since test runners assert on that shape.
  */
@@ -50,6 +52,13 @@ export const MAX_SCAN_PER_PAGE = 5000;
 const HISTORY_BATCH = 200;
 /** A filter expression longer than this is not a search anyone typed. */
 const MAX_QUERY_CHARS = 2000;
+/**
+ * What `match=redacted` matches against. Its markers never leave this process
+ * — a search only says which exchanges matched — so its key needn't be the one
+ * `detour mcp` shows markers under. One for the process, so a search re-run
+ * over the live backlog reuses the bodies and headers it has redacted.
+ */
+const redactedView = createRedactedFilterView(createFingerprint());
 
 /** `GET /health`: liveness plus what a reader of captured traffic needs to know about this session. */
 export function healthBody(sources: ExchangeSources): Record<string, unknown> {
@@ -97,6 +106,8 @@ function oneOf<T extends string>(value: string | null, name: string, allowed: re
 }
 
 interface ListParams {
+  /** `match=redacted` was asked for: the filters read the exchange as `detour mcp` shows it with redaction on (what is returned is not redacted). */
+  redacted: boolean;
   predicate: (e: CapturedExchange) => boolean;
   since: number | undefined;
   limit: number | undefined;
@@ -115,7 +126,7 @@ function olderOf(a: ExchangeCursor, b: ExchangeCursor): ExchangeCursor {
   return compareNewestFirst(a, b) > 0 ? a : b;
 }
 
-function compileQuery(q: string | null): (e: CapturedExchange) => boolean {
+function compileQuery(q: string | null): (e: FilterableExchange) => boolean {
   if (q === null || q.trim() === '') return () => true;
   if (q.length > MAX_QUERY_CHARS) throw new HttpError(400, `\`q\` is longer than ${MAX_QUERY_CHARS} characters`);
   return compileFilterQuery(q);
@@ -148,14 +159,26 @@ function parseListParams(query: URLSearchParams): ListParams {
   const untilCursor = until === undefined ? undefined : { startedAt: until + 1, id: '' };
   const before = cursor && untilCursor ? olderOf(cursor, untilCursor) : (cursor ?? untilCursor);
   const statusNumber = status !== null && /^\d{3}$/.test(status) ? Number(status) : undefined;
+  // With `match=redacted`, text is matched only against what redaction leaves of it, so a search can't be used to
+  // test guesses at a redacted secret (`body:"sk-a"`, `header:authorization=Bearer x`, a token in the query).
+  const redacted = oneOf(query.get('match'), 'match', ['raw', 'redacted'] as const) === 'redacted';
+  const textOf = (e: CapturedExchange): FilterableExchange => (redacted ? redactedView(e) : e);
+  const readsText = urlContains !== undefined || (query.get('q') ?? '').trim() !== '';
   return {
-    predicate: (e) =>
-      (since === undefined || e.startedAt >= since) &&
-      (until === undefined || e.startedAt <= until) &&
-      (urlContains === undefined || e.url.toLowerCase().includes(urlContains)) &&
-      (method === undefined || e.method.toUpperCase() === method) &&
-      (status === null || String(e.statusCode) === status) &&
-      matchesQuery(e),
+    redacted,
+    predicate: (e) => {
+      if (
+        (since !== undefined && e.startedAt < since) ||
+        (until !== undefined && e.startedAt > until) ||
+        (method !== undefined && e.method.toUpperCase() !== method) ||
+        (status !== null && String(e.statusCode) !== status)
+      ) {
+        return false;
+      }
+      if (!readsText) return true;
+      const text = textOf(e);
+      return (urlContains === undefined || text.url.toLowerCase().includes(urlContains)) && matchesQuery(text);
+    },
     since,
     limit: parseLimit(query.get('limit')),
     summary: fields === 'summary',
@@ -165,7 +188,8 @@ function parseListParams(query: URLSearchParams): ListParams {
     // Only what SQLite matches exactly as the predicate does: its LOWER() is ASCII-only, and `method` is compared
     // case-insensitively above — so a method, or a URL fragment with other characters, is left to the predicate.
     sql: {
-      ...(urlContains !== undefined && isAscii(urlContains) ? { urlContains } : {}),
+      // (Nor, under `match=redacted`, a URL fragment: SQLite would match it against the URL as captured.)
+      ...(urlContains !== undefined && isAscii(urlContains) && !redacted ? { urlContains } : {}),
       ...(statusNumber !== undefined ? { statusMin: statusNumber, statusMax: statusNumber } : {}),
     },
   };
@@ -196,7 +220,7 @@ export function listExchanges(
     let matched = sources.exchanges().filter(params.predicate);
     // The most recent `limit`, still oldest-first — what an assertion reads.
     if (params.limit !== undefined) matched = matched.slice(-params.limit);
-    return { exchanges: matched.map(shape) };
+    return { exchanges: matched.map(shape), ...(params.redacted ? { matched: 'redacted' } : {}) };
   }
   const limit = Math.min(params.limit ?? DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT);
   let page;
@@ -216,6 +240,7 @@ export function listExchanges(
   return {
     exchanges: page.items.map(shape),
     source: params.source,
+    ...(params.redacted ? { matched: 'redacted' } : {}),
     hasMore: page.hasMore,
     ...(page.next ? { next: { before: page.next.startedAt, beforeId: page.next.id } } : {}),
   };

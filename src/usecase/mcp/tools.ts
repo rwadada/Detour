@@ -66,7 +66,9 @@ const TOOLS: ToolDefinition[] = [
       '`query` takes the Detour dashboard filter language: whitespace-separated terms, ANDed, `-` negates one. ' +
       'Keys: url host method status type header reqheader resheader body reqbody resbody duration size process rule proto. ' +
       'Examples: `status:5xx`, `host:api.example.com -method:OPTIONS`, `duration:>1000`, `header:authorization`, ' +
-      '`resbody:"error_code"`, `size:>1mb`. Text without a key matches the URL. Pass `nextCursor` back as `cursor` for older results.',
+      '`resbody:"error_code"`, `size:>1mb`. Text without a key matches the URL. Pass `nextCursor` back as `cursor` for older results. ' +
+      'With redaction on (the default), terms match the exchange as redaction leaves it: a redacted value matches neither its value nor its `fp`, ' +
+      'and a withheld, binary or gRPC body matches no body term.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -92,8 +94,10 @@ const TOOLS: ToolDefinition[] = [
     description:
       'One captured exchange in full: request and response headers and bodies (decoded and decompressed; JSON pretty-printed), ' +
       'the timing breakdown (DNS / TCP / TLS / TTFB / transfer) and, if asked, the upstream TLS certificate. ' +
-      'Credentials in headers, URL queries and JSON / form bodies are replaced by [REDACTED len=N fp=XXXXXXXX] markers ' +
-      '(equal fp means equal value); other bodies (plain text, XML, multipart) are shown as captured and marked notRedacted.',
+      'Credentials in headers, URL queries and the fields of JSON, form, multipart and event-stream bodies are replaced by ' +
+      '[REDACTED len=N fp=XXXXXXXX] markers (equal fp means equal value). Text with no field names to redact by (plain ' +
+      'text, HTML, XML, uploaded files) is left out: such a body comes back with withheld: true and no text, such a part ' +
+      'or line as [WITHHELD len=N fp=XXXXXXXX]; only the person running detour mcp can show it, with --no-redact.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -239,7 +243,9 @@ export function createMcpTools(options: McpToolsOptions): McpTools {
       return textResult(await handlers[name]!(input as Record<string, unknown>), view.redact);
     } catch (err) {
       if (err instanceof ControlUnavailableError || err instanceof ControlApiError) return errorResult(err.message);
-      if (err instanceof Error && err.name === 'InvalidCursorError') return errorResult(err.message);
+      if (err instanceof Error && (err.name === 'InvalidCursorError' || err.name === 'UnredactedSearchError')) {
+        return errorResult(err.message);
+      }
       throw err;
     }
   }

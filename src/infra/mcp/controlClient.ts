@@ -158,6 +158,7 @@ export function searchPath(params: ExchangeSearch): string {
   if (params.q !== undefined) query.set('q', params.q);
   if (params.since !== undefined) query.set('since', String(params.since));
   if (params.until !== undefined) query.set('until', String(params.until));
+  if (params.redacted) query.set('match', 'redacted');
   if (params.before) {
     query.set('before', String(params.before.startedAt));
     query.set('beforeId', params.before.id);

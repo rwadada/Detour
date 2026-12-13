@@ -94,6 +94,9 @@ describe('createControlClient', () => {
     await client.getExchange('a/b c');
     expect(seen.url).toBe('/exchanges/a%2Fb%20c');
     expect(searchPath({ source: 'live', limit: 1 })).toBe('/exchanges?fields=summary&order=newest&source=live&limit=1');
+    expect(searchPath({ source: 'live', limit: 1, redacted: true })).toBe(
+      '/exchanges?fields=summary&order=newest&source=live&limit=1&match=redacted',
+    );
   });
 
   it('says what to do when Detour is not running, runs without the control API, or no token is at hand', async () => {
