@@ -363,9 +363,9 @@ describe('redactBody on multipart', () => {
   const field = (name: string, value: string) => part(`Content-Disposition: form-data; name="${name}"`, value);
 
   it('redacts fields with sensitive names, keeps the others, and keeps every delimiter and header', () => {
-    const body = `${field('username', 'ann')}${field('password', 'hunter2')}${field('client_secret', 's3')}--XyZ--\r\n`;
+    const body = `${field('username', 'ann')}${field('access_token', 'hunter2')}${field('client_secret', 's3')}--XyZ--\r\n`;
     expect(bodyText(body, type)).toBe(
-      `${field('username', 'ann')}${field('password', marker('hunter2'))}${field('client_secret', marker('s3'))}--XyZ--\r\n`,
+      `${field('username', 'ann')}${field('access_token', marker('hunter2'))}${field('client_secret', marker('s3'))}--XyZ--\r\n`,
     );
   });
 
@@ -482,7 +482,7 @@ describe('redactBody on multipart', () => {
   });
 
   it('withholds a multipart body with no boundary, or one that does not split on it', () => {
-    expect(redactBody(field('password', 'x'), 'multipart/form-data', fp)).toEqual({ withheld: true });
+    expect(redactBody(field('access_token', 'x'), 'multipart/form-data', fp)).toEqual({ withheld: true });
     expect(redactBody('password=x', type, fp)).toEqual({ withheld: true });
   });
 });
