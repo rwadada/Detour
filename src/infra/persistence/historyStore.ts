@@ -26,6 +26,8 @@ export interface HistoryStore {
   record(exchange: Readonly<CapturedExchange>): void;
   /** Returns one page of persisted exchanges matching `query`, newest-first. */
   query(query: HistoryQuery): HistoryQueryResult;
+  /** The persisted exchange with this `id`, or `undefined` when there is none (the control API's `GET /exchanges/:id`, once it has fallen out of the live backlog). */
+  get(id: string): CapturedExchange | undefined;
   close(): void;
 }
 
@@ -231,6 +233,11 @@ export function openHistoryStore(dbPath: string): HistoryStore {
       // get the same shape they'd get from the live in-memory backlog.
       const items = rows.slice(0, limit).map((row) => fromWireExchange(JSON.parse(row.data) as WireExchange));
       return { items, hasMore };
+    },
+
+    get(id) {
+      const row = db.prepare('SELECT data FROM exchanges WHERE id = ?').get(id) as { data: string } | undefined;
+      return row ? fromWireExchange(JSON.parse(row.data) as WireExchange) : undefined;
     },
 
     close() {

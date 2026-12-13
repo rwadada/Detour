@@ -1,5 +1,12 @@
-import type { BlockHostsState, CapturedExchange, ThrottleState } from '../../domain/exchange/types';
+import type {
+  BlockHostsState,
+  CapturedExchange,
+  FocusState,
+  InterceptState,
+  ThrottleState,
+} from '../../domain/exchange/types';
 import type { DetourEventBus } from '../eventBus';
+import type { HistoryReader } from './controlExchanges';
 import type { ControlDeps } from './controlServer';
 
 /** How long a throttle / block-hosts change may take before the control API gives up waiting for the proxy to confirm it. */
@@ -39,6 +46,10 @@ export interface ControlBridgeSources {
   ensureRuleEngine: ControlDeps['ensureRuleEngine'];
   profiles: ControlDeps['profiles'];
   backlog: { toArray(): CapturedExchange[]; clear(): void };
+  backlogCapacity: number;
+  historyStore: HistoryReader | undefined;
+  getInterceptState: () => InterceptState;
+  getFocusState: () => FocusState;
   version: string | undefined;
 }
 
@@ -51,6 +62,10 @@ export function createControlDeps(sources: ControlBridgeSources): ControlDeps {
     profiles: sources.profiles,
     exchanges: () => sources.backlog.toArray(),
     clearExchanges: () => sources.backlog.clear(),
+    history: () => sources.historyStore,
+    backlogCapacity: sources.backlogCapacity,
+    intercept: sources.getInterceptState,
+    focus: sources.getFocusState,
     setThrottle: (state: ThrottleState) =>
       applyAndConfirm<ThrottleState>(eventBus, () => eventBus.emit('setThrottle', state), 'throttleChanged'),
     setBlockHosts: (state: BlockHostsState) =>

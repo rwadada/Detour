@@ -9,6 +9,7 @@ import type { Rule } from '../../domain/rules/types';
 import { RuleEngine } from '../../usecase/ruleEngine';
 import { DetourEventBus } from '../eventBus';
 import { fsFileWatcher, fsRulesFileReader, fsRulesFileWriter } from '../fs/rulesFileSource';
+import { isHistoryPersistenceSupported, openHistoryStore, type HistoryStore } from '../persistence/historyStore';
 import { listRuleProfiles, readRuleProfile, writeRuleProfile } from '../fs/ruleProfileStore';
 import { startControlServer } from './controlServer';
 import { startDashboardServer, type DashboardServerHandle } from './dashboardServer';
@@ -148,6 +149,22 @@ describe('control API (issue #212)', () => {
       await start();
       const reply = await call('GET', '/health');
       expect(reply).toMatchObject({ status: 200, json: { ok: true, version: '9.9.9' } });
+    });
+
+    it('reports the session on /health: Intercept, Focus, history, and how full the backlog is', async () => {
+      await start({
+        backlogSize: 10,
+        initialFocusState: { hosts: ['api.example.com'] },
+        initialBacklog: [exchange({ id: 'a', startedAt: 2000 }), exchange({ id: 'b', startedAt: 1500 })],
+      });
+      expect((await call('GET', '/health')).json).toEqual({
+        ok: true,
+        version: '9.9.9',
+        intercept: { enabled: true },
+        focus: { hosts: ['api.example.com'] },
+        persist: false,
+        backlog: { count: 2, capacity: 10, oldestStartedAt: 1500 },
+      });
     });
   });
 
@@ -322,6 +339,8 @@ describe('control API (issue #212)', () => {
   });
 
   describe('reset and exchanges', () => {
+    const ids = (reply: Reply) => reply.json.exchanges.map((e: { id: string }) => e.id);
+
     it('GET /exchanges returns what went through, and filters it', async () => {
       await start({
         initialBacklog: [
@@ -348,6 +367,165 @@ describe('control API (issue #212)', () => {
       expect(await ids('status=500')).toEqual(['b']);
       expect(await ids('limit=2')).toEqual(['b', 'c']); // the most recent two, oldest first
       expect(await ids('url=api&since=1500')).toEqual(['b']);
+    });
+
+    it('GET /exchanges keeps its original answer — oldest first, full exchanges, nothing else — without the new parameters', async () => {
+      await start({ initialBacklog: [exchange({ id: 'a', requestBody: Buffer.from('hi') })] });
+      const reply = await call('GET', '/exchanges');
+      expect(Object.keys(reply.json)).toEqual(['exchanges']);
+      expect(reply.json.exchanges[0]).toMatchObject({ id: 'a', requestBody: Buffer.from('hi').toString('base64') });
+    });
+
+    describe('newest first, filtered, paged (for detour mcp)', () => {
+      const backlog = [
+        exchange({ id: 'a', url: 'https://api.example.com/login', startedAt: 1000, statusCode: 200 }),
+        exchange({ id: 'b', url: 'https://api.example.com/login', startedAt: 2000, statusCode: 401 }),
+        exchange({ id: 'c', url: 'https://api.example.com/feed', startedAt: 3000, statusCode: 500 }),
+        exchange({ id: 'd', url: 'https://api.example.com/login', startedAt: 3000, statusCode: 401 }),
+        exchange({
+          id: 'e',
+          url: 'https://cdn.example.com/x.png',
+          startedAt: 4000,
+          responseHeaders: { 'content-type': 'image/png' },
+          responseBody: Buffer.from('png'),
+        }),
+      ];
+
+      it('takes the dashboard filter language in q, newest first', async () => {
+        await start({ initialBacklog: backlog });
+        expect(ids(await call('GET', '/exchanges?order=newest'))).toEqual(['e', 'd', 'c', 'b', 'a']);
+        expect(
+          ids(await call('GET', `/exchanges?order=newest&q=${encodeURIComponent('status:4xx url:login')}`)),
+        ).toEqual(['d', 'b']);
+        // q works in the original order too.
+        expect(ids(await call('GET', '/exchanges?q=status:5xx'))).toEqual(['c']);
+      });
+
+      it('pages with a cursor of the last exchange looked at, so nothing is skipped or repeated', async () => {
+        await start({ initialBacklog: backlog });
+        const first = await call('GET', '/exchanges?order=newest&limit=2');
+        expect(ids(first)).toEqual(['e', 'd']);
+        expect(first.json).toMatchObject({ source: 'live', hasMore: true, next: { before: 3000, beforeId: 'd' } });
+        const second = await call('GET', `/exchanges?order=newest&limit=2&before=3000&beforeId=d`);
+        expect(ids(second)).toEqual(['c', 'b']);
+        const third = await call('GET', `/exchanges?order=newest&limit=2&before=2000&beforeId=b`);
+        expect(ids(third)).toEqual(['a']);
+        expect(third.json.hasMore).toBe(false);
+        expect(third.json.next).toBeUndefined();
+        // `before` alone means strictly earlier.
+        expect(ids(await call('GET', '/exchanges?order=newest&before=3000'))).toEqual(['b', 'a']);
+      });
+
+      it('returns summaries — no headers, no bodies — with fields=summary', async () => {
+        await start({ initialBacklog: backlog });
+        const [png] = (await call('GET', '/exchanges?order=newest&limit=1&fields=summary')).json.exchanges;
+        expect(png).toEqual({
+          id: 'e',
+          startedAt: 4000,
+          method: 'GET',
+          url: 'https://cdn.example.com/x.png',
+          host: 'api.example.com',
+          protocol: 'HTTP/1.1',
+          statusCode: 200,
+          requestBodySize: 0,
+          responseBodySize: 0,
+          contentType: 'image/png',
+        });
+      });
+
+      it('filters by until as well as since', async () => {
+        await start({ initialBacklog: backlog });
+        expect(ids(await call('GET', '/exchanges?order=newest&since=2000&until=3000'))).toEqual(['d', 'c', 'b']);
+      });
+
+      it('rejects parameters that do not go together, or are unknown values', async () => {
+        await start({ initialBacklog: backlog });
+        expect((await call('GET', '/exchanges?before=1000')).status).toBe(400);
+        expect((await call('GET', '/exchanges?order=newest&beforeId=x')).status).toBe(400);
+        expect((await call('GET', '/exchanges?fields=everything')).status).toBe(400);
+        expect((await call('GET', '/exchanges?order=sideways')).status).toBe(400);
+        expect((await call('GET', '/exchanges?source=history&order=oldest')).status).toBe(400);
+        expect((await call('GET', `/exchanges?q=${'x'.repeat(2001)}`)).status).toBe(400);
+      });
+
+      it('answers 409 for source=history when the session keeps no history', async () => {
+        await start({ initialBacklog: backlog });
+        const reply = await call('GET', '/exchanges?source=history');
+        expect(reply.status).toBe(409);
+        expect(reply.json.error).toMatch(/--persist/);
+      });
+    });
+
+    describe('GET /exchanges/:id', () => {
+      it('returns one exchange in full, bodies base64 as on the wire', async () => {
+        await start({ initialBacklog: [exchange({ id: 'a b', responseBody: Buffer.from('{"ok":true}') })] });
+        const reply = await call('GET', `/exchanges/${encodeURIComponent('a b')}`);
+        expect(reply.status).toBe(200);
+        expect(reply.json.source).toBe('live');
+        expect(reply.json.exchange).toMatchObject({
+          id: 'a b',
+          responseBody: Buffer.from('{"ok":true}').toString('base64'),
+        });
+      });
+
+      it('answers 404 for an unknown id, and 400 for a malformed one', async () => {
+        await start();
+        expect((await call('GET', '/exchanges/nope')).status).toBe(404);
+        expect((await call('GET', '/exchanges/%E0%A4%A')).status).toBe(400);
+      });
+    });
+
+    describe.skipIf(!isHistoryPersistenceSupported())('with --persist history', () => {
+      let store: HistoryStore | undefined;
+      afterEach(() => {
+        store?.close();
+        store = undefined;
+      });
+
+      function openStore(items: CapturedExchange[]): HistoryStore {
+        store = openHistoryStore(path.join(dir, 'history.db'));
+        for (const item of items) store.record(item);
+        return store;
+      }
+
+      it('reads the history newest first with source=history, filtering after the fact and paging on', async () => {
+        const items = Array.from({ length: 450 }, (_, i) =>
+          exchange({
+            id: `h${String(i).padStart(3, '0')}`,
+            startedAt: 10_000 + i,
+            statusCode: i % 100 === 0 ? 500 : 200,
+          }),
+        );
+        await start({ historyStore: openStore(items) });
+
+        const page = await call('GET', '/exchanges?source=history&q=status:500&limit=2&fields=summary');
+        expect(page.json).toMatchObject({ source: 'history', hasMore: true });
+        expect(ids(page)).toEqual(['h400', 'h300']);
+        const rest = await call(
+          'GET',
+          `/exchanges?source=history&q=status:500&limit=10&before=${page.json.next.before}&beforeId=${page.json.next.beforeId}`,
+        );
+        expect(ids(rest)).toEqual(['h200', 'h100', 'h000']);
+        expect(rest.json.hasMore).toBe(false);
+        expect((await call('GET', '/health')).json.persist).toBe(true);
+      });
+
+      it('narrows the history in SQLite by the original url / method / status filters too', async () => {
+        await start({
+          historyStore: openStore([
+            exchange({ id: 'x', url: 'https://api.example.com/a', method: 'POST', statusCode: 201 }),
+            exchange({ id: 'y', url: 'https://api.example.com/b' }),
+          ]),
+        });
+        expect(ids(await call('GET', '/exchanges?source=history&url=/A&method=post&status=201'))).toEqual(['x']);
+      });
+
+      it('finds an exchange by id in the history once it is gone from the live backlog', async () => {
+        await start({ historyStore: openStore([exchange({ id: 'old' })]) });
+        const reply = await call('GET', '/exchanges/old');
+        expect(reply).toMatchObject({ status: 200, json: { source: 'history', exchange: { id: 'old' } } });
+        expect((await call('GET', '/exchanges/missing')).json.error).toMatch(/or the history/);
+      });
     });
 
     it('rejects a malformed since / limit with 400', async () => {
@@ -436,6 +614,10 @@ describe('control API (issue #212)', () => {
       clearExchanges: () => undefined,
       setThrottle: async (s: never) => s,
       setBlockHosts: async (s: never) => s,
+      history: () => undefined,
+      backlogCapacity: 500,
+      intercept: () => ({ enabled: true }),
+      focus: () => ({ hosts: [] }),
       version: undefined,
     };
 

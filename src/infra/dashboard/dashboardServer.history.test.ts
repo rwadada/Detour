@@ -172,6 +172,7 @@ describe.skipIf(!isHistoryPersistenceSupported())('startDashboardServer — hist
       query: () => {
         throw new Error('database disk image is malformed');
       },
+      get: () => undefined,
       close: () => undefined,
     };
     const eventBus = new DetourEventBus();
