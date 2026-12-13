@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidDashboardToken } from '../../domain/auth/dashboardAccess';
-import { loadOrCreateDashboardToken, resolveDashboardToken } from './dashboardAccessStore';
+import { loadOrCreateDashboardToken, readDashboardToken, resolveDashboardToken } from './dashboardAccessStore';
 
 describe('loadOrCreateDashboardToken', () => {
   let dir: string;
@@ -84,6 +84,19 @@ describe('loadOrCreateDashboardToken', () => {
       const persisted = loadOrCreateDashboardToken(tokenPath);
       expect(resolveDashboardToken({}, tokenPath)).toBe(persisted);
       expect(resolveDashboardToken({ DETOUR_DASHBOARD_TOKEN: '' }, tokenPath)).toBe(persisted);
+    });
+  });
+
+  describe('readDashboardToken (what `detour mcp` calls)', () => {
+    it('reads the variable first, then the file, and never creates one', () => {
+      expect(readDashboardToken({}, tokenPath)).toBeUndefined();
+      expect(fs.existsSync(tokenPath)).toBe(false);
+      expect(readDashboardToken({ DETOUR_DASHBOARD_TOKEN: 'my-chosen-token-0123456789' }, tokenPath)).toBe(
+        'my-chosen-token-0123456789',
+      );
+      const persisted = loadOrCreateDashboardToken(tokenPath);
+      expect(readDashboardToken({}, tokenPath)).toBe(persisted);
+      expect(readDashboardToken({ DETOUR_DASHBOARD_TOKEN: 'short' }, tokenPath)).toBeUndefined();
     });
   });
 });

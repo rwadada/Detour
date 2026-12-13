@@ -1,0 +1,141 @@
+import type { ExchangeSummary } from '../../domain/exchange/exchangeSummary';
+import type { ControlApi, ExchangeSearch, ExchangeSource, SessionHealth } from './controlApi';
+import { viewUrl, type ViewOptions } from './exchangeView';
+
+/**
+ * `search_exchanges`: one newest-first page of summaries, from the live
+ * backlog, the `--persist` history, or (`auto`, the default) the live
+ * backlog first and then — when the session keeps history — on into it, so
+ * a search doesn't stop dead at the 500 newest exchanges.
+ */
+
+export interface SearchInput {
+  query?: string;
+  since?: number;
+  until?: number;
+  source?: ExchangeSource | 'auto';
+  limit?: number;
+  cursor?: string;
+}
+
+export interface SearchResult {
+  items: ExchangeSummary[];
+  /** Pass back as `cursor` for the next (older) page; absent on the last one. */
+  nextCursor?: string;
+  /** Where this page's items came from. */
+  source: ExchangeSource | 'live+history';
+  /** Searching only the live backlog: the oldest exchange it still holds — anything older is gone. */
+  oldestAvailable?: number | null;
+}
+
+export const DEFAULT_SEARCH_LIMIT = 20;
+export const MAX_SEARCH_LIMIT = 100;
+
+interface Cursor {
+  source: ExchangeSource;
+  before: number;
+  beforeId: string;
+}
+
+export class InvalidCursorError extends Error {
+  override readonly name = 'InvalidCursorError';
+  constructor() {
+    super('`cursor` is not one this server handed out — pass `nextCursor` from the previous page unchanged');
+  }
+}
+
+export function encodeCursor(cursor: Cursor): string {
+  return Buffer.from(JSON.stringify([cursor.source, cursor.before, cursor.beforeId]), 'utf8').toString('base64url');
+}
+
+export function decodeCursor(text: string): Cursor {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(text, 'base64url').toString('utf8'));
+  } catch {
+    throw new InvalidCursorError();
+  }
+  if (
+    !Array.isArray(parsed) ||
+    parsed.length !== 3 ||
+    (parsed[0] !== 'live' && parsed[0] !== 'history') ||
+    typeof parsed[1] !== 'number' ||
+    !Number.isFinite(parsed[1]) ||
+    typeof parsed[2] !== 'string'
+  ) {
+    throw new InvalidCursorError();
+  }
+  return { source: parsed[0], before: parsed[1], beforeId: parsed[2] };
+}
+
+async function page(api: ControlApi, search: ExchangeSearch) {
+  const { source } = search;
+  const result = await api.searchExchanges(search);
+  const next = result.next
+    ? encodeCursor({ source, before: result.next.before, beforeId: result.next.beforeId })
+    : undefined;
+  return { items: result.exchanges, next };
+}
+
+/** Where the history should pick up once the live backlog has nothing older: strictly before its oldest exchange, which the history already holds the rest of. */
+function historyStart(health: SessionHealth): { startedAt: number; id: string } | undefined {
+  return health.backlog.oldestStartedAt === null ? undefined : { startedAt: health.backlog.oldestStartedAt, id: '' };
+}
+
+export async function searchExchanges(
+  api: ControlApi,
+  input: SearchInput,
+  options: ViewOptions,
+): Promise<SearchResult> {
+  const limit = Math.min(input.limit ?? DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
+  const cursor = input.cursor !== undefined ? decodeCursor(input.cursor) : undefined;
+  const search: Omit<ExchangeSearch, 'source' | 'limit' | 'before'> = {
+    ...(input.query !== undefined ? { q: input.query } : {}),
+    ...(input.since !== undefined ? { since: input.since } : {}),
+    ...(input.until !== undefined ? { until: input.until } : {}),
+  };
+  const redactUrls = (items: ExchangeSummary[]) => items.map((s) => ({ ...s, url: viewUrl(s.url, options) }));
+  const requested = input.source ?? 'auto';
+  const at = (source: ExchangeSource, pageLimit: number, before: ExchangeSearch['before']): ExchangeSearch => ({
+    ...search,
+    source,
+    limit: pageLimit,
+    ...(before ? { before } : {}),
+  });
+  const cursorAt = cursor ? { startedAt: cursor.before, id: cursor.beforeId } : undefined;
+
+  if (requested === 'history' || (requested === 'auto' && cursor?.source === 'history')) {
+    const result = await page(api, at('history', limit, cursorAt));
+    return { items: redactUrls(result.items), ...(result.next ? { nextCursor: result.next } : {}), source: 'history' };
+  }
+
+  const health = await api.health();
+  const live = await page(api, at('live', limit, cursorAt));
+  if (requested === 'live' || !health.persist) {
+    return {
+      items: redactUrls(live.items),
+      ...(live.next ? { nextCursor: live.next } : {}),
+      source: 'live',
+      oldestAvailable: health.backlog.oldestStartedAt,
+    };
+  }
+  if (live.next) return { items: redactUrls(live.items), nextCursor: live.next, source: 'live' };
+
+  // `auto` with history kept: the live backlog is used up, so carry on into the history.
+  const start = historyStart(health);
+  const remaining = limit - live.items.length;
+  if (remaining === 0) {
+    const nextCursor = encodeCursor({
+      source: 'history',
+      before: start?.startedAt ?? Number.MAX_SAFE_INTEGER,
+      beforeId: '',
+    });
+    return { items: redactUrls(live.items), nextCursor, source: 'live' };
+  }
+  const older = await page(api, at('history', remaining, start));
+  return {
+    items: redactUrls([...live.items, ...older.items]),
+    ...(older.next ? { nextCursor: older.next } : {}),
+    source: live.items.length === 0 ? 'history' : 'live+history',
+  };
+}
