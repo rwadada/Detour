@@ -8,7 +8,7 @@ import type { Rule, RulesFile } from '../../domain/rules/types';
 import { validateRulesData } from '../../domain/rules/schema';
 import { findRejectedScriptWrites } from '../../domain/rules/scriptGate';
 import type { ReloadInfo } from '../../usecase/ruleEngine';
-import { getExchange, healthBody, listExchanges, type ExchangeSources } from './controlExchanges';
+import { getExchange, healthBody, exchangesBody, type ExchangeSources } from './controlExchanges';
 import { HttpError } from './controlHttpError';
 
 /**
@@ -220,7 +220,7 @@ export async function startControlServer(
       return sendJson(res, 200, { ok: true });
     }
 
-    if (method === 'GET' && path === '/exchanges') return sendJson(res, 200, listExchanges(deps, url.searchParams));
+    if (method === 'GET' && path === '/exchanges') return sendJson(res, 200, exchangesBody(deps, url.searchParams));
 
     const oneExchange = path.match(/^\/exchanges\/([^/]+)$/);
     if (method === 'GET' && oneExchange)

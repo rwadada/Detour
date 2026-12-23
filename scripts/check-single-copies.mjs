@@ -26,7 +26,7 @@ for (const name of MUST_BE_SINGLE) {
   if (copies.length > 1) problems.push(`${name}: ${copies.join(', ')}`);
 }
 
-const SHARED_SOURCES = ['src/domain/exchange/filterExpression.ts'];
+const SHARED_SOURCES = ['src/domain/exchange/filterExpression.ts', 'src/domain/exchange/harExport.ts'];
 
 const webSrc = new URL('../web/src/', import.meta.url);
 const webFiles = readdirSync(webSrc, { recursive: true }).map(String);

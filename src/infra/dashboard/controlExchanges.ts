@@ -7,6 +7,7 @@ import {
 } from '../../domain/exchange/exchangePage';
 import { toExchangeSummary, type ExchangeSummary } from '../../domain/exchange/exchangeSummary';
 import { compileFilterQuery, type FilterableExchange } from '../../domain/exchange/filterExpression';
+import { exchangesToHar, type HarLog } from '../../domain/exchange/harExport';
 import { createRedactedFilterView } from '../../domain/exchange/redactedView';
 import { createFingerprint } from '../../domain/exchange/redaction';
 import type { CapturedExchange, FocusState, InterceptState, WireExchange } from '../../domain/exchange/types';
@@ -21,7 +22,8 @@ import { HttpError } from './controlHttpError';
  * `GET /exchanges` without any of the parameters added for `detour mcp`
  * (`q`, `fields`, `order`, `before`, `beforeId`, `source`, `until`, `match`) answers
  * exactly as it always has — oldest first, full exchanges, `{ exchanges }`
- * only — since test runners assert on that shape.
+ * only — since test runners assert on that shape. `format=har` answers the
+ * same selection as a HAR 1.2 document instead (see `exchangesBody`).
  */
 
 /** The `--persist` history as the control API reads it — `HistoryStore` (see infra/persistence/historyStore.ts), narrowed. */
@@ -244,6 +246,34 @@ export function listExchanges(
     hasMore: page.hasMore,
     ...(page.next ? { next: { before: page.next.startedAt, beforeId: page.next.id } } : {}),
   };
+}
+
+/**
+ * `GET /exchanges?format=har`: whatever the other parameters select, as a HAR
+ * 1.2 document — the same file the dashboard's Export menu writes (see
+ * `harExport.ts`), so `q=` gives a script the filtered export the dashboard's
+ * toolbar filter gives a person. Entries are oldest first, as HAR readers
+ * expect, even for a newest-first page; a page's `source`/`hasMore`/`next`
+ * (and `matched`) go in `log._detour`, HAR's convention for fields of its own.
+ * Not redacted, like the JSON answer and the dashboard's export.
+ */
+export function listExchangesAsHar(
+  sources: ExchangeSources,
+  query: URLSearchParams,
+): HarLog & { log: { _detour?: Record<string, unknown> } } {
+  if (query.get('fields') === 'summary') {
+    throw new HttpError(400, '`format=har` needs full exchanges: leave out `fields=summary`');
+  }
+  const { exchanges, ...page } = listExchanges(sources, query);
+  const oldestFirst = [...(exchanges as WireExchange[])].sort((a, b) => compareNewestFirst(b, a));
+  const har = exchangesToHar(oldestFirst, { name: 'Detour', version: sources.version ?? 'unknown' });
+  return Object.keys(page).length > 0 ? { log: { ...har.log, _detour: page } } : har;
+}
+
+/** `GET /exchanges` in the asked-for `format`: `json` (the default) or `har`. */
+export function exchangesBody(sources: ExchangeSources, query: URLSearchParams): unknown {
+  const format = oneOf(query.get('format'), 'format', ['json', 'har'] as const) ?? 'json';
+  return format === 'har' ? listExchangesAsHar(sources, query) : listExchanges(sources, query);
 }
 
 /** `GET /exchanges/:id` — from the live backlog, or else the history. */
