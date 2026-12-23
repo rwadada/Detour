@@ -31,7 +31,7 @@ describe('exchangesToHar', () => {
       creator: { name: 'Detour Dashboard', version: '1' },
       entries: [],
     });
-    expect(exchangesToHar([], { name: 'Detour', version: '2.7.0' }).log.creator).toEqual({
+    expect(exchangesToHar([], { creator: { name: 'Detour', version: '2.7.0' } }).log.creator).toEqual({
       name: 'Detour',
       version: '2.7.0',
     });
@@ -94,6 +94,18 @@ describe('exchangesToHar', () => {
     const [entry] = exchangesToHar([exchange({ timing })]).log.entries;
     expect(entry?.timings).toEqual({ dns: 3, connect: 12, ssl: 7, send: 0, wait: 20, receive: 4 });
     expect(entry?._detour?.timing).toEqual(timing);
+  });
+
+  it('decodes bodies with the base64 decoder it is handed, to the same text', () => {
+    const decoded: string[] = [];
+    const base64ToBytes = (base64: string) => {
+      decoded.push(base64);
+      return Buffer.from(base64, 'base64');
+    };
+    const har = exchangesToHar([exchange()], { base64ToBytes });
+    expect(decoded).toEqual([b64('{"ok":true}')]);
+    expect(har.log.entries[0]?.response.content.text).toBe('{"ok":true}');
+    expect(har).toEqual({ log: { ...exchangesToHar([exchange()]).log } });
   });
 
   it('tolerates an unparseable URL and a pending exchange', () => {

@@ -265,8 +265,14 @@ export function listExchangesAsHar(
     throw new HttpError(400, '`format=har` needs full exchanges: leave out `fields=summary`');
   }
   const { exchanges, ...page } = listExchanges(sources, query);
-  const oldestFirst = [...(exchanges as WireExchange[])].sort((a, b) => compareNewestFirst(b, a));
-  const har = exchangesToHar(oldestFirst, { name: 'Detour', version: sources.version ?? 'unknown' });
+  // A newest-first page is reversed; the original listing is already oldest first, in backlog order.
+  const wire = exchanges as WireExchange[];
+  const oldestFirst = 'hasMore' in page ? [...wire].reverse() : wire;
+  const har = exchangesToHar(oldestFirst, {
+    creator: { name: 'Detour', version: sources.version ?? 'unknown' },
+    // `Buffer` decodes base64 far faster than `atob`, and this runs in the proxy's own process.
+    base64ToBytes: (base64) => Buffer.from(base64, 'base64'),
+  });
   return Object.keys(page).length > 0 ? { log: { ...har.log, _detour: page } } : har;
 }
 

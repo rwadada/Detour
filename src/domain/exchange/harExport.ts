@@ -170,12 +170,27 @@ export interface HarCreator {
   version: string;
 }
 
+/** Decodes base64 to bytes — `atob` by default; the backend hands in `Buffer`'s much faster decoder. */
+export type Base64ToBytes = (base64: string) => Uint8Array;
+
+export interface HarExportOptions {
+  /** `log.creator`; the dashboard's by default. */
+  creator?: HarCreator;
+  base64ToBytes?: Base64ToBytes;
+}
+
 const DASHBOARD_CREATOR: HarCreator = { name: 'Detour Dashboard', version: '1' };
 
-function base64ToUtf8(base64: string): string {
+/**
+ * Base64 to bytes with only what a browser has. A plain loop rather than
+ * `Uint8Array.from(binary, fn)`: the per-byte callback is many times slower,
+ * which a full backlog of 256 KiB bodies turns into seconds.
+ */
+function browserBase64ToBytes(base64: string): Uint8Array {
   const binary = atob(base64);
-  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }
 
 /** True for bytes that mean "this was binary, not text" once decoded — the Unicode replacement char, or a raw control byte other than tab/LF/CR. */
@@ -189,9 +204,9 @@ function looksBinary(text: string): boolean {
 }
 
 /** Best-effort decode: returns the UTF-8 text if the base64 payload is valid UTF-8, else undefined. */
-function tryDecodeBase64Text(base64: string): string | undefined {
+function tryDecodeBase64Text(base64: string, toBytes: Base64ToBytes): string | undefined {
   try {
-    const text = base64ToUtf8(base64);
+    const text = new TextDecoder().decode(toBytes(base64));
     return looksBinary(text) ? undefined : text;
   } catch {
     return undefined;
@@ -260,9 +275,9 @@ function harTimingsOf(timing: HarExchangeTiming | undefined, durationMs: number 
   };
 }
 
-function exchangeToHarEntry(exchange: HarSourceExchange): HarEntry {
-  const requestText = exchange.requestBody ? tryDecodeBase64Text(exchange.requestBody) : undefined;
-  const responseText = exchange.responseBody ? tryDecodeBase64Text(exchange.responseBody) : undefined;
+function exchangeToHarEntry(exchange: HarSourceExchange, toBytes: Base64ToBytes): HarEntry {
+  const requestText = exchange.requestBody ? tryDecodeBase64Text(exchange.requestBody, toBytes) : undefined;
+  const responseText = exchange.responseBody ? tryDecodeBase64Text(exchange.responseBody, toBytes) : undefined;
 
   return {
     startedDateTime: new Date(exchange.startedAt).toISOString(),
@@ -316,16 +331,15 @@ function exchangeToHarEntry(exchange: HarSourceExchange): HarEntry {
   };
 }
 
-/** A HAR 1.2 document of `exchanges`, in the order given. `creator` defaults to the dashboard's. */
-export function exchangesToHar(
-  exchanges: readonly HarSourceExchange[],
-  creator: HarCreator = DASHBOARD_CREATOR,
-): HarLog {
+/** A HAR 1.2 document of `exchanges`, in the order given. */
+export function exchangesToHar(exchanges: readonly HarSourceExchange[], options: HarExportOptions = {}): HarLog {
+  const creator = options.creator ?? DASHBOARD_CREATOR;
+  const toBytes = options.base64ToBytes ?? browserBase64ToBytes;
   return {
     log: {
       version: '1.2',
       creator: { name: creator.name, version: creator.version },
-      entries: exchanges.map(exchangeToHarEntry),
+      entries: exchanges.map((exchange) => exchangeToHarEntry(exchange, toBytes)),
     },
   };
 }
