@@ -1,4 +1,12 @@
-import type { BodyReplace, BodyRewrite, HeaderRewrite, PathRewrite, QueryRewrite, RuleAction } from '@/shared/api';
+import type {
+  BodyReplace,
+  BodyRewrite,
+  HeaderRewrite,
+  MockAction,
+  PathRewrite,
+  QueryRewrite,
+  RuleAction,
+} from '@/shared/api';
 import { headersToEditableText, parseEditableHeaders } from '@/shared/lib/utils';
 
 export const ACTION_TYPES: readonly RuleAction['type'][] = ['mock', 'route', 'rewrite', 'breakpoint', 'script'];
@@ -228,4 +236,35 @@ export function parseOptionalInt(text: string): number | undefined {
   if (text.trim() === '') return undefined;
   const n = Number.parseInt(text, 10);
   return Number.isFinite(n) ? n : undefined;
+}
+
+/** Where a mock's response body comes from in the editor: typed in, one file, or a folder picked by URL path (`bodyDir`). */
+export type MockBodySource = 'inline' | 'file' | 'dir';
+
+/** Which body source a mock action currently uses, for seeding the selector. */
+export function mockBodySource(action: MockAction): MockBodySource {
+  if (action.bodyDir !== undefined) return 'dir';
+  if (action.bodyFile !== undefined) return 'file';
+  return 'inline';
+}
+
+/**
+ * The patch that switches a mock action to `source`, clearing the other
+ * sources' fields — the schema rejects `body`/`bodyFile`/`bodyDir` side by
+ * side — and restoring whatever the form last held for the new one. A blank
+ * path is left unset rather than sent as `""`, which the schema rejects.
+ */
+export function mockBodySourcePatch(
+  source: MockBodySource,
+  values: { body: unknown; bodyFile: string; bodyDir: string; bodyDirPrefix: string },
+): Partial<MockAction> {
+  const cleared: Partial<MockAction> = {
+    body: undefined,
+    bodyFile: undefined,
+    bodyDir: undefined,
+    bodyDirPrefix: undefined,
+  };
+  if (source === 'inline') return { ...cleared, body: values.body };
+  if (source === 'file') return { ...cleared, bodyFile: values.bodyFile || undefined };
+  return { ...cleared, bodyDir: values.bodyDir || undefined, bodyDirPrefix: values.bodyDirPrefix || undefined };
 }

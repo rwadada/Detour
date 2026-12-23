@@ -220,10 +220,15 @@ export function createRequestHandler(deps: RequestHandlerDeps): OnRequestParams 
           ? undefined
           : tryResolveMock(
               { ...action.terminal, action: mockAction },
-              ruleEngine!.basePath,
-              ruleEngine!.allowExternalScriptPaths,
-              (message) => {
-                mockError = message;
+              {
+                basePath: ruleEngine!.basePath,
+                allowExternalPaths: ruleEngine!.allowExternalScriptPaths,
+                // After any matching `rewrite` rule's path change, like the
+                // rest of the mock's decision.
+                requestPath: ctx.proxyToServerRequestOptions?.path ?? ctx.clientToProxyRequest.url ?? '/',
+                onError: (message) => {
+                  mockError = message;
+                },
               },
             );
 

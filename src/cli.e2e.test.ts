@@ -2172,6 +2172,76 @@ describe('detour start (CLI, end-to-end)', () => {
     expect(result.body).toBe('rewritten');
   });
 
+  describe('mock bodyDir (Map Local for a folder)', () => {
+    function getThroughProxy(
+      proxyPort: number,
+      url: string,
+    ): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
+      return new Promise((resolve, reject) => {
+        const req = http.request({ host: 'localhost', port: proxyPort, path: url, method: 'GET' }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () =>
+            resolve({
+              status: res.statusCode ?? 0,
+              headers: res.headers,
+              body: Buffer.concat(chunks).toString('utf8'),
+            }),
+          );
+        });
+        req.on('error', reject);
+        req.end();
+      });
+    }
+
+    it('serves files from a folder by URL path without ever contacting the upstream server', async () => {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'detour-e2e-'));
+      const served = path.join(tmpDir, 'fixtures', 'api');
+      fs.mkdirSync(path.join(served, 'users'), { recursive: true });
+      fs.writeFileSync(path.join(served, 'users', '42.json'), '{"id":42}');
+      fs.writeFileSync(path.join(served, 'index.html'), '<h1>home</h1>');
+      fs.writeFileSync(path.join(tmpDir, 'secret.txt'), 'SECRET');
+      // Port 1 has nothing listening: any request that reached "upstream" would fail.
+      const origin = 'http://127.0.0.1:1';
+      const rulesPath = path.join(tmpDir, 'rules.json');
+      fs.writeFileSync(
+        rulesPath,
+        JSON.stringify({
+          rules: [
+            {
+              name: 'e2e-mock-body-dir',
+              match: { url: `${origin}/v1/*` },
+              action: { type: 'mock', bodyDir: 'fixtures/api', bodyDirPrefix: '/v1/', headers: { 'X-Mapped': 'yes' } },
+            },
+          ],
+        }),
+      );
+      cli = await startDetourCli(['--rules', rulesPath]);
+
+      const user = await getThroughProxy(cli.port, `${origin}/v1/users/42?page=2`);
+      expect(user.status).toBe(200);
+      expect(user.body).toBe('{"id":42}');
+      expect(user.headers['content-type']).toBe('application/json; charset=utf-8');
+      expect(user.headers['x-mapped']).toBe('yes');
+
+      const home = await getThroughProxy(cli.port, `${origin}/v1/`);
+      expect(home.body).toBe('<h1>home</h1>');
+      expect(home.headers['content-type']).toBe('text/html; charset=utf-8');
+
+      const missing = await getThroughProxy(cli.port, `${origin}/v1/users/7`);
+      expect(missing.status).toBe(404);
+      expect(missing.body).toContain('users/7.json');
+
+      const escape = await getThroughProxy(cli.port, `${origin}/v1/..%2F..%2Fsecret.txt`);
+      expect(escape.status).toBe(400);
+      expect(escape.body).not.toContain('SECRET');
+
+      // A file added while running is picked up on the next request.
+      fs.writeFileSync(path.join(served, 'users', '7.json'), '{"id":7}');
+      expect((await getThroughProxy(cli.port, `${origin}/v1/users/7`)).body).toBe('{"id":7}');
+    });
+  });
+
   describe('intercept on/off (issue #11)', () => {
     it('skips a mock rule while intercept is off, reaching the real upstream instead', async () => {
       echo = await startEchoServer();

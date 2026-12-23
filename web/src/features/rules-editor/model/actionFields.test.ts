@@ -7,6 +7,8 @@ import {
   describeJsonBodyText,
   describeJsonMergeText,
   isEmptySetRemove,
+  mockBodySource,
+  mockBodySourcePatch,
   parseActionJson,
   parseBodyValue,
   parseMergeValue,
@@ -320,5 +322,40 @@ describe('parseActionJson (issue #282)', () => {
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.error).toMatch(/valid "type"/i);
     }
+  });
+});
+
+describe('mockBodySource', () => {
+  it('picks the source a mock action uses', () => {
+    expect(mockBodySource({ type: 'mock', body: 'x' })).toBe('inline');
+    expect(mockBodySource({ type: 'mock', bodyFile: 'a.json' })).toBe('file');
+    expect(mockBodySource({ type: 'mock', bodyDir: 'fixtures' })).toBe('dir');
+  });
+});
+
+describe('mockBodySourcePatch', () => {
+  const values = { body: { a: 1 }, bodyFile: 'a.json', bodyDir: 'fixtures', bodyDirPrefix: '/v1/' };
+
+  it('sets only the chosen source, clearing the others', () => {
+    expect(mockBodySourcePatch('dir', values)).toEqual({
+      body: undefined,
+      bodyFile: undefined,
+      bodyDir: 'fixtures',
+      bodyDirPrefix: '/v1/',
+    });
+    expect(mockBodySourcePatch('file', values)).toEqual({
+      body: undefined,
+      bodyFile: 'a.json',
+      bodyDir: undefined,
+      bodyDirPrefix: undefined,
+    });
+    expect(mockBodySourcePatch('inline', values)).toMatchObject({ body: { a: 1 }, bodyDir: undefined });
+  });
+
+  it('leaves a blank folder path unset rather than empty', () => {
+    expect(mockBodySourcePatch('dir', { ...values, bodyDir: '', bodyDirPrefix: '' })).toMatchObject({
+      bodyDir: undefined,
+      bodyDirPrefix: undefined,
+    });
   });
 });

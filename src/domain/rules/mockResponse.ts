@@ -12,6 +12,8 @@ export interface MockBodyFile {
   bytes: Buffer;
   /** Whether the file's extension is `.json` — used to default Content-Type the same way an inline object body does. */
   looksLikeJson: boolean;
+  /** A Content-Type to default to (a `bodyDir` file's, from its extension). Wins over `looksLikeJson`; an explicit header still wins over both. */
+  contentType?: string;
 }
 
 function hasHeaderNamed(headers: Record<string, string>, name: string): boolean {
@@ -27,10 +29,12 @@ function hasHeaderNamed(headers: Record<string, string>, name: string): boolean 
 export function buildMockResponse(action: MockAction, bodyFile?: MockBodyFile): MockResponse {
   let body: Buffer;
   let looksLikeJson = false;
+  let defaultContentType: string | undefined;
 
   if (bodyFile) {
     body = bodyFile.bytes;
     looksLikeJson = bodyFile.looksLikeJson;
+    defaultContentType = bodyFile.contentType;
   } else if (action.body === undefined) {
     body = Buffer.alloc(0);
   } else if (typeof action.body === 'string') {
@@ -41,8 +45,9 @@ export function buildMockResponse(action: MockAction, bodyFile?: MockBodyFile): 
   }
 
   const headers: Record<string, string> = { ...(action.headers ?? {}) };
-  if (looksLikeJson && !hasHeaderNamed(headers, 'content-type')) {
-    headers['Content-Type'] = 'application/json; charset=utf-8';
+  if (!hasHeaderNamed(headers, 'content-type')) {
+    if (defaultContentType) headers['Content-Type'] = defaultContentType;
+    else if (looksLikeJson) headers['Content-Type'] = 'application/json; charset=utf-8';
   }
   if (!hasHeaderNamed(headers, 'content-length')) {
     headers['Content-Length'] = String(body.length);
