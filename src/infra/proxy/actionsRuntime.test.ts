@@ -12,6 +12,7 @@ import {
   resolveMockResponse,
   sendMockResponse,
   sendMockSimulate,
+  tryReadBodyRewriteFile,
 } from './actionsRuntime';
 import type { IContext, OnRequestDataParams, OnRequestParams } from './engine/types';
 
@@ -475,5 +476,68 @@ describe('sendMockSimulate', () => {
     sendMockSimulate(ctx, 'timeout');
     expect(calls.resumed).toBe(true);
     expect(calls.destroyed).toBeUndefined();
+  });
+});
+
+describe('tryReadBodyRewriteFile', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'detour-actions-test-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const rule = (setFile: string | undefined) => ({
+    name: 'map-local',
+    match: { url: '*' },
+    action: { type: 'rewrite' as const, response: { body: setFile === undefined ? { set: 'x' } : { setFile } } },
+  });
+
+  it("reads the rule's setFile relative to basePath", () => {
+    fs.writeFileSync(path.join(dir, 'a.json'), '{"a":1}');
+    const errors: string[] = [];
+    const result = tryReadBodyRewriteFile(rule('a.json'), 'response', {
+      basePath: dir,
+      allowExternalPaths: false,
+      onError: (m) => errors.push(m),
+    });
+    expect(result.ok && result.bytes?.toString('utf8')).toBe('{"a":1}');
+    expect(errors).toEqual([]);
+  });
+
+  it('is ok with no bytes when the rule has no setFile', () => {
+    const result = tryReadBodyRewriteFile(rule(undefined), 'response', {
+      basePath: dir,
+      allowExternalPaths: false,
+      onError: () => {},
+    });
+    expect(result).toEqual({ ok: true, bytes: undefined });
+  });
+
+  it('reports a missing file instead of throwing', () => {
+    const errors: string[] = [];
+    const result = tryReadBodyRewriteFile(rule('missing.json'), 'response', {
+      basePath: dir,
+      allowExternalPaths: false,
+      onError: (m) => errors.push(m),
+    });
+    expect(result).toEqual({ ok: false });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('rule "map-local"');
+    expect(errors[0]).toContain('missing.json');
+  });
+
+  it('reports a path that escapes basePath instead of reading it', () => {
+    const errors: string[] = [];
+    const result = tryReadBodyRewriteFile(rule('../outside.json'), 'response', {
+      basePath: dir,
+      allowExternalPaths: false,
+      onError: (m) => errors.push(m),
+    });
+    expect(result).toEqual({ ok: false });
+    expect(errors[0]).toContain('--allow-external-script-paths');
   });
 });

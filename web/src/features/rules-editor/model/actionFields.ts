@@ -184,7 +184,8 @@ export function parseActionJson(text: string): ParsedActionJson {
 }
 
 /**
- * `set` wins outright and skips the rest (mutually exclusive with the
+ * `set` (or `setFile`, its "from a local file" form — the `'file'` mode)
+ * wins outright and skips the rest (mutually exclusive with the
  * other two, per `BodyRewrite`'s own doc comment) — but `replace` and
  * `merge` compose (`replace` runs first, then `merge` applies to the
  * result), so the editor treats them as one combined "transform" mode
@@ -192,11 +193,12 @@ export function parseActionJson(text: string): ParsedActionJson {
  * would silently drop whichever one the form doesn't show the moment the
  * user edits the other.
  */
-export type BodyRewriteMode = 'none' | 'set' | 'transform';
+export type BodyRewriteMode = 'none' | 'set' | 'file' | 'transform';
 
 /** Which of `BodyRewrite`'s shapes a value currently uses, for seeding the mode selector. */
 export function bodyRewriteMode(body: BodyRewrite | undefined): BodyRewriteMode {
   if (!body) return 'none';
+  if (body.setFile !== undefined) return 'file';
   if (body.set !== undefined) return 'set';
   if ((body.replace && body.replace.length > 0) || body.merge !== undefined) return 'transform';
   return 'none';

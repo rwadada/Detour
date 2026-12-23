@@ -2,6 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { applyBodyRewrite } from './bodyRewrite';
 
 describe('applyBodyRewrite', () => {
+  it('uses the already-read `setFile` bytes as the body, skipping replace/merge', () => {
+    const file = Buffer.from([0x00, 0xff, 0x10]);
+    const result = applyBodyRewrite(Buffer.from('original'), { setFile: 'x.bin', merge: { a: 1 } }, file);
+    expect(result).toEqual(file);
+  });
+
+  it('leaves the body untouched when `setFile` is set but its bytes could not be read', () => {
+    const result = applyBodyRewrite(Buffer.from('original'), {
+      setFile: 'missing.json',
+      replace: [{ find: 'original', replacement: 'changed' }],
+    });
+    expect(result.toString('utf8')).toBe('original');
+  });
+
   it('replaces the body wholesale with `set`', () => {
     const result = applyBodyRewrite(Buffer.from('{"original":true}'), { set: { replaced: true } });
     expect(result.toString('utf8')).toBe(JSON.stringify({ replaced: true }));

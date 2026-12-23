@@ -6,6 +6,9 @@ export interface IdleWatcherHandle {
   stop(): void;
 }
 
+/** Rule failures that don't end the exchange — see `handleError` in `startIdleWatcher`. */
+const INFORMATIONAL_RULE_ERROR_KINDS = new Set(['RULE_MOCK_ERROR', 'RULE_SCRIPT_ERROR', 'RULE_REWRITE_ERROR']);
+
 /**
  * `--exit-on-idle` (issue #20): calls `onIdle` once `idleMs` elapses with
  * nothing in flight — no HTTP request awaiting its response, and no open
@@ -86,15 +89,16 @@ export function startIdleWatcher(eventBus: DetourEventBus, idleMs: number, onIdl
   };
   const handleError = (event: ProxyErrorEvent): void => {
     if (event.id === undefined) return;
-    // `RULE_MOCK_ERROR`/`RULE_SCRIPT_ERROR` (see proxyServer.ts's
-    // `tryResolveMock`/`tryLoadScriptModule` callers) are informational —
+    // `RULE_MOCK_ERROR`/`RULE_SCRIPT_ERROR`/`RULE_REWRITE_ERROR` (see the
+    // `tryResolveMock`/`tryLoadScriptModule`/`tryReadBodyRewriteFile`
+    // callers) are informational —
     // the rule failed, but the exchange itself keeps going (a fallback 500,
     // or the request/response forwarded unrewritten) and a real `response`
     // still follows for this same id. Every other `errorKind` reaching here
     // (the proxy-level `onError` catch-all — connection reset, TLS failure
     // mid-request, etc.) means the exchange is genuinely over with no
     // `response` coming, per this file's doc comment.
-    if (event.errorKind === 'RULE_MOCK_ERROR' || event.errorKind === 'RULE_SCRIPT_ERROR') return;
+    if (INFORMATIONAL_RULE_ERROR_KINDS.has(event.errorKind)) return;
     activeHttp.delete(event.id);
     activeWs.delete(event.id);
     arm();
