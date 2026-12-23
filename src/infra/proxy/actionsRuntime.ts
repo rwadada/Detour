@@ -153,6 +153,9 @@ export function applyRequestRewrite(
     // `rewrite.headers.set`, which can spell this header with any casing
     // (e.g. `Content-Length`), and a plain bracket delete would miss it.
     deleteHeader(opts.headers, 'content-length');
+    // A `setFile` body is the file's plain bytes, so a client's own
+    // Content-Encoding (a gzip'd upload, say) no longer describes it.
+    if (bodySetFileBytes) deleteHeader(opts.headers, 'content-encoding');
     installRequestBodyRewrite(ctx, rewrite.body, bodySetFileBytes);
   }
 }

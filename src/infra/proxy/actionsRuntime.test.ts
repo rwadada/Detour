@@ -321,6 +321,23 @@ describe('applyRequestRewrite: body', () => {
     expect(Buffer.concat(written).toString('utf8')).toBe(JSON.stringify({ replaced: true }));
   });
 
+  it("sends `setFile`'s already-read bytes, dropping Content-Length and the client's Content-Encoding", () => {
+    const { ctx, opts, written, deliver } = fakeRequestBodyContext();
+    opts.headers['content-encoding'] = 'gzip';
+    applyRequestRewrite(ctx, { body: { setFile: 'body.txt' } }, Buffer.from('from file', 'utf8'));
+    expect(opts.headers['content-length']).toBeUndefined();
+    expect(opts.headers['content-encoding']).toBeUndefined();
+    deliver('original');
+    expect(Buffer.concat(written).toString('utf8')).toBe('from file');
+  });
+
+  it("keeps the client's Content-Encoding for a body rewrite that isn't from a file", () => {
+    const { ctx, opts } = fakeRequestBodyContext();
+    opts.headers['content-encoding'] = 'gzip';
+    applyRequestRewrite(ctx, { body: { set: 'x' } });
+    expect(opts.headers['content-encoding']).toBe('gzip');
+  });
+
   it('runs sequential literal and regex `replace` steps in order', () => {
     const { written, deliver, ctx } = fakeRequestBodyContext();
     applyRequestRewrite(ctx, {
