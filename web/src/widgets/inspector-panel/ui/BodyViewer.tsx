@@ -542,7 +542,10 @@ function FieldsTable({ fields }: { fields: Array<{ name: string; value: string }
     return <EmptyState message="No form fields." />;
   }
   return (
-    <dl className="space-y-2 overflow-auto p-3 font-mono-ui text-xs">
+    // `h-full`: the parent (`BodyTab`'s `flex-1 overflow-hidden` wrapper) is a plain block, so without a
+    // height of its own this list grows to its content and the wrapper clips everything past the panel's
+    // bottom edge — `overflow-auto` here never got a chance to scroll.
+    <dl className="h-full space-y-2 overflow-auto p-3 font-mono-ui text-xs">
       {fields.map((field, index) => {
         const isFile = 'filename' in field && field.filename !== undefined;
         return (

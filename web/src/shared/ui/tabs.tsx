@@ -29,7 +29,10 @@ export function TabsTrigger({ className, ...props }: React.ComponentProps<typeof
   return (
     <TabsPrimitive.Trigger
       className={cn(
-        'h-8 rounded-t-md border-b-2 border-transparent px-3 text-sm font-medium text-[var(--muted)] transition-colors',
+        // `shrink-0 whitespace-nowrap`: in a narrow panel the triggers otherwise shrink and wrap their labels
+        // ("Query Params (3)" onto two lines) instead of letting `TabsList`'s `overflow-x-auto` scroll — a
+        // wrapped label is taller than the `h-8` strip and gets cut off at its top and bottom.
+        'h-8 shrink-0 whitespace-nowrap rounded-t-md border-b-2 border-transparent px-3 text-sm font-medium text-[var(--muted)] transition-colors',
         'hover:text-[var(--foreground)]',
         'data-[state=active]:border-[var(--accent)] data-[state=active]:text-[var(--foreground)]',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]',
