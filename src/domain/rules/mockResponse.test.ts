@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { buildMockResponse } from './mockResponse';
 
 describe('buildMockResponse', () => {
+  it("defaults Content-Type to a file's own contentType, ahead of looksLikeJson, unless a header sets one", () => {
+    const file = { bytes: Buffer.from('<p>'), looksLikeJson: true, contentType: 'text/html; charset=utf-8' };
+    expect(buildMockResponse({ type: 'mock' }, file).headers['Content-Type']).toBe('text/html; charset=utf-8');
+    expect(
+      buildMockResponse({ type: 'mock', headers: { 'content-type': 'text/plain' } }, file).headers['Content-Type'],
+    ).toBeUndefined();
+  });
+
   it('defaults to an empty 200 body when neither body nor bodyFile is set', () => {
     const res = buildMockResponse({ type: 'mock' });
     expect(res.status).toBe(200);

@@ -30,6 +30,19 @@
       }
     },
     {
+      "name": "mock-from-folder",
+      "enabled": false,
+      "match": {
+        "method": "GET",
+        "url": "https://api.example.com/v1/*"
+      },
+      "action": {
+        "type": "mock",
+        "bodyDir": "example.mock-dir",
+        "bodyDirPrefix": "/v1/"
+      }
+    },
+    {
       "name": "mock-sequential-responses",
       "enabled": false,
       "match": {

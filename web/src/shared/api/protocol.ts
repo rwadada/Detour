@@ -264,6 +264,10 @@ export interface MockAction {
   headers?: Record<string, string>;
   body?: unknown;
   bodyFile?: string;
+  /** Folder (relative to rules.json) to serve files from, picked by the request's URL path. See `MockAction.bodyDir` in domain/rules/types.ts. */
+  bodyDir?: string;
+  /** URL path prefix removed before the lookup under `bodyDir`. Defaults to "/". */
+  bodyDirPrefix?: string;
   delayMs?: number;
   simulate?: 'timeout' | 'close';
   /**

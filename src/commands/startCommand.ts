@@ -86,7 +86,7 @@ interface StartOptions {
   /** Undefined when `--dashboard-port` wasn't passed — defaults to `port + 1000` rather than a fixed value, so it tracks whatever `--port` was chosen (issue #24). */
   dashboardPort?: string;
   rules?: string;
-  /** `--allow-external-script-paths` (issue #98): let `script.path`/`mock.bodyFile`/`rewrite` `body.setFile` resolve outside rules.json's own directory instead of being rejected — see `resolveRulePath`'s doc comment. Off by default. */
+  /** `--allow-external-script-paths` (issue #98): let `script.path`/`mock.bodyFile`/`mock.bodyDir`/`rewrite` `body.setFile` resolve outside rules.json's own directory instead of being rejected — see `resolveRulePath`'s doc comment. Off by default. */
   allowExternalScriptPaths?: boolean;
   /** `--allow-scripts` (issue #161): actually run a `script` rule's hooks. Off by default — see `RuleEngineOptions.allowScripts`'s doc comment. */
   allowScripts?: boolean;
@@ -1165,7 +1165,7 @@ export function registerStartCommand(program: Command): void {
     )
     .option(
       '--allow-external-script-paths',
-      `Allow a rule's \`script.path\`/\`mock.bodyFile\`/\`rewrite\` \`body.setFile\` to resolve outside the directory rules.json lives in (including an absolute path) instead of being rejected (issue #98). SECURITY: a \`script\` module runs as arbitrary JavaScript with detour's own process permissions, and a \`mock.bodyFile\`/\`body.setFile\` returns (or sends upstream) any file it points to as a body — off by default so a rules.json write from anything reaching the dashboard (e.g. \`setRules\`) can't read/execute outside its own directory.`,
+      `Allow a rule's \`script.path\`/\`mock.bodyFile\`/\`mock.bodyDir\`/\`rewrite\` \`body.setFile\` to resolve outside the directory rules.json lives in (including an absolute path) instead of being rejected (issue #98). SECURITY: a \`script\` module runs as arbitrary JavaScript with detour's own process permissions, and a \`mock.bodyFile\`/\`mock.bodyDir\`/\`body.setFile\` returns (or sends upstream) any file it points to (or any file in that folder) as a body — off by default so a rules.json write from anything reaching the dashboard (e.g. \`setRules\`) can't read/execute outside its own directory.`,
     )
     .option(
       '--allow-scripts',

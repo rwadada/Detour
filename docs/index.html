@@ -771,7 +771,7 @@ npm start -- start</pre>
             <tr><td class="flag">--control-port &lt;n&gt;</td><td>Turns on the control API on <code class="inline">127.0.0.1</code>, for tests and <code class="inline">detour mcp</code>. Off by default — see <a href="#cli">CLI reference</a></td></tr>
             <tr><td class="flag">--allow-scripts</td><td>Actually runs a <code class="inline">script</code> rule's hooks. Off by default: without it a matching <code class="inline">script</code> rule is skipped with a warning — see <a href="#rules">Rule engine</a></td></tr>
             <tr><td class="flag">--script-timeout-ms &lt;ms&gt;</td><td>How long a <code class="inline">script</code> hook may run before its exchange is forwarded untouched (default <code class="inline">5000</code>)</td></tr>
-            <tr><td class="flag">--allow-external-script-paths</td><td>Lets a rule's <code class="inline">script.path</code>/<code class="inline">mock.bodyFile</code>/<code class="inline">body.setFile</code> point outside the rules file's own directory. Off by default — see <a href="#rules">Rule engine</a></td></tr>
+            <tr><td class="flag">--allow-external-script-paths</td><td>Lets a rule's <code class="inline">script.path</code>/<code class="inline">mock.bodyFile</code>/<code class="inline">mock.bodyDir</code>/<code class="inline">body.setFile</code> point outside the rules file's own directory. Off by default — see <a href="#rules">Rule engine</a></td></tr>
           </tbody>
         </table>
       </div>
@@ -900,7 +900,11 @@ detour start --rules rules.json    <span class="tok-com"># start with rules appl
 
       <h3><span class="status-chip s2">mock</span> Respond without touching the real server</h3>
       <p>Immediate status/headers/body — object bodies are JSON-serialized, strings sent verbatim, or point
-        <code class="inline">bodyFile</code> at a file. <code class="inline">statusMessage</code> overrides the
+        <code class="inline">bodyFile</code> at a file — or point <code class="inline">bodyDir</code> at a folder to answer
+        each request with the file its URL path names (Map Local for a folder: <code class="inline">bodyDirPrefix</code>
+        is stripped first, <code class="inline">users/42</code> falls back to <code class="inline">users/42.json</code>, a
+        folder serves its <code class="inline">index.html</code>/<code class="inline">index.json</code>, Content-Type comes
+        from the extension, and a missing file is a 404). <code class="inline">statusMessage</code> overrides the
         status line's reason phrase (e.g. <code class="inline">"status": 418, "statusMessage": "I'm a teapot"</code>).
         <code class="inline">delayMs</code> adds artificial latency before responding — including before either
         <code class="inline">simulate</code> option below fires. <code class="inline">simulate</code> replaces the
@@ -958,7 +962,7 @@ detour start --rules rules.json    <span class="tok-com"># start with rules appl
         <code class="inline">detour</code> process's own permissions — anything that code can do, so can whoever
         gets a rule into <code class="inline">rules.json</code>. That is why execution is off until you pass
         <code class="inline">--allow-scripts</code>, and why the dashboard can't add or repoint one. To bound it further, <code class="inline">script.path</code>,
-        <code class="inline">mock.bodyFile</code> and <code class="inline">body.setFile</code> all resolve relative to <code class="inline">rules.json</code>'s
+        <code class="inline">mock.bodyFile</code>, <code class="inline">mock.bodyDir</code> and <code class="inline">body.setFile</code> all resolve relative to <code class="inline">rules.json</code>'s
         own directory and are <strong>rejected</strong> if they'd land outside it — an absolute path or a
         <code class="inline">../</code> traversal included — so a rules file can't point either at, say,
         <code class="inline">~/.detour/certs/keys/ca.private.key</code>. Pass

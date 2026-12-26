@@ -29,6 +29,9 @@ import {
   describeJsonBodyText,
   describeJsonMergeText,
   isEmptySetRemove,
+  type MockBodySource,
+  mockBodySource,
+  mockBodySourcePatch,
   parseBodyValue,
   parseMergeValue,
   parseOptionalInt,
@@ -195,9 +198,11 @@ export function ActionFields({
 
 function MockActionFields({ action, onChange }: { action: MockAction; onChange: (action: MockAction) => void }) {
   const [headersText, setHeadersText] = useState(() => setMapToText(action.headers));
-  const [bodySource, setBodySource] = useState<'inline' | 'file'>(() => (action.bodyFile ? 'file' : 'inline'));
+  const [bodySource, setBodySource] = useState<MockBodySource>(() => mockBodySource(action));
   const [bodyText, setBodyText] = useState(() => bodyValueToText(action.body));
   const [bodyFileText, setBodyFileText] = useState(() => action.bodyFile ?? '');
+  const [bodyDirText, setBodyDirText] = useState(() => action.bodyDir ?? '');
+  const [bodyDirPrefixText, setBodyDirPrefixText] = useState(() => action.bodyDirPrefix ?? '');
 
   const patch = (p: Partial<MockAction>) => onChange({ ...action, ...p });
   const simulating = action.simulate !== undefined;
@@ -233,7 +238,7 @@ function MockActionFields({ action, onChange }: { action: MockAction; onChange: 
             onChange({
               ...action,
               simulate: value || undefined,
-              ...(value ? { body: undefined, bodyFile: undefined } : {}),
+              ...(value ? { body: undefined, bodyFile: undefined, bodyDir: undefined, bodyDirPrefix: undefined } : {}),
             });
           }}
         >
@@ -279,20 +284,48 @@ function MockActionFields({ action, onChange }: { action: MockAction; onChange: 
             <Select
               value={bodySource}
               onChange={(e) => {
-                const source = e.target.value as 'inline' | 'file';
+                const source = e.target.value as MockBodySource;
                 setBodySource(source);
                 patch(
-                  source === 'inline'
-                    ? { body: parseBodyValue(bodyText), bodyFile: undefined }
-                    : { bodyFile: bodyFileText || undefined, body: undefined },
+                  mockBodySourcePatch(source, {
+                    body: parseBodyValue(bodyText),
+                    bodyFile: bodyFileText,
+                    bodyDir: bodyDirText,
+                    bodyDirPrefix: bodyDirPrefixText,
+                  }),
                 );
               }}
             >
               <option value="inline">Type it in below</option>
               <option value="file">Read from a file</option>
+              <option value="dir">Serve files from a folder (by URL path)</option>
             </Select>
           </Field>
-          {bodySource === 'inline' ? (
+          {bodySource === 'dir' && (
+            <>
+              <Field label="Folder path">
+                <Input
+                  value={bodyDirText}
+                  placeholder="path/to/folder (relative to rules.json)"
+                  onChange={(e) => {
+                    setBodyDirText(e.target.value);
+                    patch({ bodyDir: e.target.value || undefined });
+                  }}
+                />
+              </Field>
+              <Field label="URL path prefix to strip (optional)">
+                <Input
+                  value={bodyDirPrefixText}
+                  placeholder="/api/v1/ — then /api/v1/users/1 reads users/1 or users/1.json"
+                  onChange={(e) => {
+                    setBodyDirPrefixText(e.target.value);
+                    patch({ bodyDirPrefix: e.target.value || undefined });
+                  }}
+                />
+              </Field>
+            </>
+          )}
+          {bodySource === 'inline' && (
             <Field label="Response body value">
               <JsonBodyField
                 value={bodyText}
@@ -303,7 +336,8 @@ function MockActionFields({ action, onChange }: { action: MockAction; onChange: 
                 }}
               />
             </Field>
-          ) : (
+          )}
+          {bodySource === 'file' && (
             <Field label="Response body file path">
               <Input
                 value={bodyFileText}

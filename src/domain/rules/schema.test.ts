@@ -87,6 +87,44 @@ describe('validateRulesData', () => {
     );
   });
 
+  it('accepts a mock bodyDir with a bodyDirPrefix', () => {
+    const result = validateRulesData({
+      rules: [baseRule({ action: { type: 'mock', bodyDir: 'fixtures/api', bodyDirPrefix: '/v1/' } })],
+    });
+    expect(result.errors).toEqual([]);
+  });
+
+  it('rejects bodyDir beside another body source, simulate or responses', () => {
+    const result = validateRulesData({
+      rules: [
+        baseRule({ name: 'a', action: { type: 'mock', bodyDir: 'd', bodyFile: 'x.json' } }),
+        baseRule({ name: 'b', action: { type: 'mock', bodyDir: 'd', simulate: 'close' } }),
+        baseRule({ name: 'c', action: { type: 'mock', bodyDir: 'd', responses: [{ status: 200 }] } }),
+      ],
+    });
+    expect(result.errors).toEqual([
+      expect.stringContaining('action.bodyDir cannot be combined with action.bodyFile'),
+      expect.stringContaining('action.bodyDir cannot be combined with action.simulate'),
+      expect.stringContaining('action.bodyDir cannot be combined with action.responses'),
+    ]);
+  });
+
+  it('rejects a bodyDirPrefix without bodyDir, or one not starting with "/"', () => {
+    expect(
+      validateRulesData({ rules: [baseRule({ action: { type: 'mock', bodyDirPrefix: '/v1/' } })] }).errors,
+    ).toEqual([expect.stringContaining('bodyDirPrefix is only used with action.bodyDir')]);
+    expect(
+      validateRulesData({ rules: [baseRule({ action: { type: 'mock', bodyDir: 'd', bodyDirPrefix: 'v1' } })] }).valid,
+    ).toBe(false);
+  });
+
+  it('rejects bodyDir inside a responses step', () => {
+    const result = validateRulesData({
+      rules: [baseRule({ action: { type: 'mock', responses: [{ bodyDir: 'd' }] } })],
+    });
+    expect(result.valid).toBe(false);
+  });
+
   it('rejects a mock action with both body and bodyFile set', () => {
     const result = validateRulesData({
       rules: [baseRule({ action: { type: 'mock', body: { a: 1 }, bodyFile: 'x.json' } })],

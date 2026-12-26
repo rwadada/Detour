@@ -159,7 +159,7 @@ export function registerRecordCommand(program: Command): void {
     )
     .option(
       '--allow-external-script-paths',
-      "Allow a rule's `script.path`/`mock.bodyFile`/`rewrite` `body.setFile` to resolve outside the directory rules.json lives in (including an absolute path) instead of being rejected — see `detour start`'s flag of the same name.",
+      "Allow a rule's `script.path`/`mock.bodyFile`/`mock.bodyDir`/`rewrite` `body.setFile` to resolve outside the directory rules.json lives in (including an absolute path) instead of being rejected — see `detour start`'s flag of the same name.",
     )
     .option('-p, --port <port>', 'Port the proxy listens on (default: an ephemeral free port)', '0')
     .action(async (command: string[], options: RecordOptions) => {

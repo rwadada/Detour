@@ -10,6 +10,8 @@ import type { ScriptModule } from '../../domain/rules/scriptAction';
 import type { BodyRewrite, MockAction, RewriteAction, RouteAction, Rule, ScriptAction } from '../../domain/rules/types';
 import { readBodyRewriteFile } from '../../usecase/readBodyRewriteFile';
 import { resolveMockAction } from '../../usecase/resolveMockAction';
+import { resolveMockDirAction } from '../../usecase/resolveMockDirAction';
+import { fsMockBodyDirReader } from '../fs/mockBodyDirReader';
 import { fsMockBodyFileReader } from '../fs/mockBodyFileReader';
 import { fsScriptModuleLoader } from '../fs/scriptModuleLoader';
 import type { IContext } from './engine/types';
@@ -21,9 +23,19 @@ export type { MockResponse };
  * `bodyFile` (if set) off disk via `fsMockBodyFileReader` — see
  * `resolveMockAction`/`buildMockResponse` for the actual assembly logic.
  * `allowExternalPaths` gates whether `bodyFile` may resolve outside
- * `basePath` — see `resolveRulePath`'s doc comment (issue #98).
+ * `basePath` — see `resolveRulePath`'s doc comment (issue #98). A
+ * `bodyDir` action is answered from the file its request path names, so it
+ * needs `requestPath` (the raw URL path; see `resolveMockDirAction`).
  */
-export function resolveMockResponse(action: MockAction, basePath: string, allowExternalPaths = false): MockResponse {
+export function resolveMockResponse(
+  action: MockAction,
+  basePath: string,
+  allowExternalPaths = false,
+  requestPath = '/',
+): MockResponse {
+  if (action.bodyDir !== undefined) {
+    return resolveMockDirAction(action, { basePath, dirReader: fsMockBodyDirReader, allowExternalPaths, requestPath });
+  }
   return resolveMockAction(action, basePath, fsMockBodyFileReader, allowExternalPaths);
 }
 
