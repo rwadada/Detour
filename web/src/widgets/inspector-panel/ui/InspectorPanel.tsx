@@ -25,6 +25,11 @@ import { TimingWaterfall } from './TimingWaterfall';
 // thousands of rows on the same page.
 const BodyViewer = lazy(() => import('./BodyViewer').then((m) => ({ default: m.BodyViewer })));
 
+// Capped so a very long URL (a big query string) can't grow the summary header past the panel's height:
+// the header doesn't shrink, so the tabs below it — the `flex-1 overflow-hidden` part — were squeezed to
+// zero height and the headers/body became unreachable. The URL scrolls on its own instead.
+const urlClassName = 'mt-1 max-h-24 overflow-y-auto break-all font-mono-ui text-xs text-[var(--muted)]';
+
 export function InspectorPanel() {
   const exchanges = useExchangeStore((s) => s.exchanges);
   const selectedId = useExchangeStore((s) => s.selectedId);
@@ -85,7 +90,7 @@ export function InspectorPanel() {
                 passthrough={isPassthroughDone(exchange)}
               />
             </div>
-            <p className="mt-1 break-all font-mono-ui text-xs text-[var(--muted)]">{exchange.url}</p>
+            <p className={urlClassName}>{exchange.url}</p>
             <p className="mt-1 text-xs text-[var(--muted)]">{formatDuration(exchange.durationMs)}</p>
             {exchange.error && <p className="mt-1 text-xs text-[var(--status-5xx)]">{exchange.error}</p>}
           </div>
@@ -140,7 +145,7 @@ export function InspectorPanel() {
               </span>
             )}
           </div>
-          <p className="mt-1 break-all font-mono-ui text-xs text-[var(--muted)]">{exchange.url}</p>
+          <p className={urlClassName}>{exchange.url}</p>
           <p className="mt-1 text-xs text-[var(--muted)]">
             {formatDuration(exchange.durationMs)} · req {formatBytes(exchange.requestBodySize)} · res{' '}
             {formatBytes(exchange.responseBodySize)}
