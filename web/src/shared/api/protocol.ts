@@ -245,6 +245,8 @@ export interface BodyReplace {
 
 export interface BodyRewrite {
   set?: unknown;
+  /** Path to a local file (relative to rules.json) whose contents replace the body. The request still goes upstream. */
+  setFile?: string;
   replace?: BodyReplace[];
   merge?: unknown;
 }
@@ -262,6 +264,10 @@ export interface MockAction {
   headers?: Record<string, string>;
   body?: unknown;
   bodyFile?: string;
+  /** Folder (relative to rules.json) to serve files from, picked by the request's URL path. See `MockAction.bodyDir` in domain/rules/types.ts. */
+  bodyDir?: string;
+  /** URL path prefix removed before the lookup under `bodyDir`. Defaults to "/". */
+  bodyDirPrefix?: string;
   delayMs?: number;
   simulate?: 'timeout' | 'close';
   /**

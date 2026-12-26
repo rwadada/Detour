@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { resolveRulePath } from './safeRulePath';
+import { resolveRuleDirPath, resolveRulePath } from './safeRulePath';
 
 describe('resolveRulePath (issue #98)', () => {
   it('resolves a plain relative path against basePath', () => {
@@ -133,5 +133,40 @@ describe('resolveRulePath (issue #98)', () => {
 
       expect(resolveRulePath(root, 'subdir', 'script.path', true)).toBe(path.join(root, 'subdir'));
     });
+  });
+});
+
+describe('resolveRuleDirPath', () => {
+  let base: string;
+
+  beforeEach(() => {
+    base = fs.mkdtempSync(path.join(os.tmpdir(), 'detour-ruledir-'));
+    fs.mkdirSync(path.join(base, 'fixtures'));
+    fs.writeFileSync(path.join(base, 'file.json'), '{}');
+  });
+
+  afterEach(() => {
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  it('resolves an existing directory against basePath', () => {
+    expect(resolveRuleDirPath(base, 'fixtures', 'mock.bodyDir', false)).toBe(path.join(base, 'fixtures'));
+  });
+
+  it('rejects a missing path or a file', () => {
+    expect(() => resolveRuleDirPath(base, 'nope', 'mock.bodyDir', false)).toThrow(/not an existing directory/);
+    expect(() => resolveRuleDirPath(base, 'file.json', 'mock.bodyDir', false)).toThrow(/not an existing directory/);
+  });
+
+  it('rejects a directory outside basePath unless allowExternal is set', () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'detour-ruledir-out-'));
+    try {
+      expect(() => resolveRuleDirPath(base, outside, 'mock.bodyDir', false)).toThrow(/resolves outside/);
+      expect(resolveRuleDirPath(base, outside, 'mock.bodyDir', true)).toBe(outside);
+      fs.symlinkSync(outside, path.join(base, 'link'));
+      expect(() => resolveRuleDirPath(base, 'link', 'mock.bodyDir', false)).toThrow(/via a symlink/);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   });
 });

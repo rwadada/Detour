@@ -65,13 +65,27 @@ export interface BodyReplace {
 }
 
 /**
- * Rewrites a request/response body. Steps combine as: `set` (if present) replaces
- * the body outright and skips the rest; otherwise `replace` runs first, then
- * `merge` is applied to the result.
+ * Rewrites a request/response body. Steps combine as: `setFile` or `set` (if
+ * present) replaces the body outright and skips the rest; otherwise `replace`
+ * runs first, then `merge` is applied to the result.
  */
 export interface BodyRewrite {
   /** Replaces the whole body. Objects/arrays are JSON-serialized; strings are sent verbatim. Wins over `replace`/`merge`. */
   set?: unknown;
+  /**
+   * Replaces the whole body with a local file's bytes ("map local"), read
+   * fresh on every matching exchange so an edit to the file applies to the
+   * very next request without touching rules.json. Resolved relative to
+   * rules.json, with the same containment as `mock.bodyFile` (see
+   * `resolveRulePath`). Unlike a `mock`, the request still goes upstream:
+   * the response keeps upstream's status/headers (override them with
+   * `response.status`/`response.headers` in the same rule), minus
+   * `Content-Length`/`Content-Encoding`, which no longer describe the file.
+   * Can't be combined with `set`; like `set`, wins over `replace`/`merge`.
+   * If the file can't be read, the body passes through unchanged and a
+   * `RULE_REWRITE_ERROR` is reported.
+   */
+  setFile?: string;
   /** Sequential find/replace passes applied to the body as text. */
   replace?: BodyReplace[];
   /**
@@ -93,6 +107,24 @@ export interface MockAction {
   body?: unknown;
   /** Path to a file (relative to rules.json) whose contents become the response body. Wins over `body`. */
   bodyFile?: string;
+  /**
+   * Path to a directory (relative to rules.json, same containment as
+   * `bodyFile`) to serve files from, picked by the request's URL path —
+   * "Map Local" for a whole folder. With `bodyDirPrefix: "/v1/"`, a request
+   * for `/v1/users/42?page=2` is answered from `<bodyDir>/users/42`, or
+   * `<bodyDir>/users/42.json` when that doesn't exist; a request for a
+   * folder (`/v1/`, or a path that is a sub-folder) from its `index.html` or
+   * `index.json`. The query string plays no part. The upstream server is
+   * never contacted. Content-Type comes from the file's extension unless
+   * `headers` sets one; `status` (default 200) applies to a file that was
+   * found. A request with no matching file gets a 404, and one whose path
+   * tries to leave the folder (`..`, an encoded `/`) a 400. Files are read
+   * on every request, so edits and new files apply immediately. Can't be
+   * combined with `body`/`bodyFile`/`simulate`/`responses`.
+   */
+  bodyDir?: string;
+  /** URL path prefix removed from the request path before it's looked up under `bodyDir` (e.g. `"/v1/"`). Defaults to `"/"`, the whole path. Only used with `bodyDir`. */
+  bodyDirPrefix?: string;
   /** Artificial delay before responding, in milliseconds. Also delays `simulate`, if set. */
   delayMs?: number;
   /**
@@ -143,7 +175,7 @@ export interface MockAction {
 }
 
 /** One entry in a `mock` action's `responses` sequence — see `MockAction.responses`'s doc comment. */
-export type MockStep = Omit<MockAction, 'type' | 'responses'>;
+export type MockStep = Omit<MockAction, 'type' | 'responses' | 'bodyDir' | 'bodyDirPrefix'>;
 
 export interface RouteAction {
   type: 'route';

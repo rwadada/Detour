@@ -1,4 +1,12 @@
-import type { BodyReplace, BodyRewrite, HeaderRewrite, PathRewrite, QueryRewrite, RuleAction } from '@/shared/api';
+import type {
+  BodyReplace,
+  BodyRewrite,
+  HeaderRewrite,
+  MockAction,
+  PathRewrite,
+  QueryRewrite,
+  RuleAction,
+} from '@/shared/api';
 import { headersToEditableText, parseEditableHeaders } from '@/shared/lib/utils';
 
 export const ACTION_TYPES: readonly RuleAction['type'][] = ['mock', 'route', 'rewrite', 'breakpoint', 'script'];
@@ -184,7 +192,8 @@ export function parseActionJson(text: string): ParsedActionJson {
 }
 
 /**
- * `set` wins outright and skips the rest (mutually exclusive with the
+ * `set` (or `setFile`, its "from a local file" form — the `'file'` mode)
+ * wins outright and skips the rest (mutually exclusive with the
  * other two, per `BodyRewrite`'s own doc comment) — but `replace` and
  * `merge` compose (`replace` runs first, then `merge` applies to the
  * result), so the editor treats them as one combined "transform" mode
@@ -192,11 +201,12 @@ export function parseActionJson(text: string): ParsedActionJson {
  * would silently drop whichever one the form doesn't show the moment the
  * user edits the other.
  */
-export type BodyRewriteMode = 'none' | 'set' | 'transform';
+export type BodyRewriteMode = 'none' | 'set' | 'file' | 'transform';
 
 /** Which of `BodyRewrite`'s shapes a value currently uses, for seeding the mode selector. */
 export function bodyRewriteMode(body: BodyRewrite | undefined): BodyRewriteMode {
   if (!body) return 'none';
+  if (body.setFile !== undefined) return 'file';
   if (body.set !== undefined) return 'set';
   if ((body.replace && body.replace.length > 0) || body.merge !== undefined) return 'transform';
   return 'none';
@@ -228,4 +238,35 @@ export function parseOptionalInt(text: string): number | undefined {
   if (text.trim() === '') return undefined;
   const n = Number.parseInt(text, 10);
   return Number.isFinite(n) ? n : undefined;
+}
+
+/** Where a mock's response body comes from in the editor: typed in, one file, or a folder picked by URL path (`bodyDir`). */
+export type MockBodySource = 'inline' | 'file' | 'dir';
+
+/** Which body source a mock action currently uses, for seeding the selector. */
+export function mockBodySource(action: MockAction): MockBodySource {
+  if (action.bodyDir !== undefined) return 'dir';
+  if (action.bodyFile !== undefined) return 'file';
+  return 'inline';
+}
+
+/**
+ * The patch that switches a mock action to `source`, clearing the other
+ * sources' fields — the schema rejects `body`/`bodyFile`/`bodyDir` side by
+ * side — and restoring whatever the form last held for the new one. A blank
+ * path is left unset rather than sent as `""`, which the schema rejects.
+ */
+export function mockBodySourcePatch(
+  source: MockBodySource,
+  values: { body: unknown; bodyFile: string; bodyDir: string; bodyDirPrefix: string },
+): Partial<MockAction> {
+  const cleared: Partial<MockAction> = {
+    body: undefined,
+    bodyFile: undefined,
+    bodyDir: undefined,
+    bodyDirPrefix: undefined,
+  };
+  if (source === 'inline') return { ...cleared, body: values.body };
+  if (source === 'file') return { ...cleared, bodyFile: values.bodyFile || undefined };
+  return { ...cleared, bodyDir: values.bodyDir || undefined, bodyDirPrefix: values.bodyDirPrefix || undefined };
 }

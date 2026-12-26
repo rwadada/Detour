@@ -494,6 +494,93 @@ describe('control API (issue #212)', () => {
       });
     });
 
+    describe('format=har (the filtered export, for scripts)', () => {
+      const backlog = [
+        exchange({ id: 'a', url: 'https://api.example.com/login', startedAt: 1000, statusCode: 200 }),
+        exchange({
+          id: 'b',
+          url: 'https://api.example.com/login?next=%2Fhome',
+          method: 'POST',
+          startedAt: 2000,
+          statusCode: 401,
+          requestHeaders: { 'content-type': 'application/json' },
+          requestBody: Buffer.from('{"user":"ann"}'),
+          responseHeaders: { 'content-type': 'application/json', 'set-cookie': ['a=1', 'b=2'] },
+          responseBody: Buffer.from('{"error":"nope"}'),
+          responseBodySize: 16,
+        }),
+        exchange({ id: 'c', url: 'https://api.example.com/feed', startedAt: 3000, statusCode: 500 }),
+        exchange({ id: 'd', url: 'https://api.example.com/login', startedAt: 4000, statusCode: 401 }),
+      ];
+      const harIds = (reply: Reply) => reply.json.log.entries.map((e: { _detour: { id: string } }) => e._detour.id);
+
+      it('answers the exchanges q selects as a HAR 1.2 document, oldest first', async () => {
+        await start({ initialBacklog: backlog });
+        const reply = await call('GET', `/exchanges?format=har&q=${encodeURIComponent('status:4xx url:login')}`);
+        expect(reply.status).toBe(200);
+        expect(reply.headers['content-type']).toMatch(/^application\/json/);
+        expect(reply.json.log).toMatchObject({ version: '1.2', creator: { name: 'Detour', version: '9.9.9' } });
+        expect(harIds(reply)).toEqual(['b', 'd']);
+        // The original oldest-first listing carries no page fields, so neither does its HAR.
+        expect(reply.json.log._detour).toBeUndefined();
+        // The other filters apply as they do to the JSON answer.
+        expect(harIds(await call('GET', '/exchanges?format=har&method=post'))).toEqual(['b']);
+        expect(harIds(await call('GET', '/exchanges?format=har'))).toEqual(['a', 'b', 'c', 'd']);
+      });
+
+      it('writes standard HAR fields — headers, query string, decoded bodies — as the dashboard export does', async () => {
+        await start({ initialBacklog: backlog });
+        const [entry] = (await call('GET', '/exchanges?format=har&method=post')).json.log.entries;
+        expect(entry).toMatchObject({
+          startedDateTime: new Date(2000).toISOString(),
+          request: {
+            method: 'POST',
+            url: 'https://api.example.com/login?next=%2Fhome',
+            queryString: [{ name: 'next', value: '/home' }],
+            postData: { mimeType: 'application/json', text: '{"user":"ann"}' },
+          },
+          response: {
+            status: 401,
+            headers: [
+              { name: 'content-type', value: 'application/json' },
+              { name: 'set-cookie', value: 'a=1' },
+              { name: 'set-cookie', value: 'b=2' },
+            ],
+            content: { size: 16, mimeType: 'application/json', text: '{"error":"nope"}' },
+          },
+          _detour: { id: 'b', requestBodyBase64: Buffer.from('{"user":"ann"}').toString('base64') },
+        });
+      });
+
+      it('puts a newest-first page in time order, and its paging fields in log._detour', async () => {
+        await start({ initialBacklog: backlog });
+        const reply = await call('GET', '/exchanges?format=har&order=newest&limit=2');
+        expect(harIds(reply)).toEqual(['c', 'd']);
+        expect(reply.json.log._detour).toEqual({
+          source: 'live',
+          hasMore: true,
+          next: { before: 3000, beforeId: 'c' },
+        });
+        const redacted = await call('GET', '/exchanges?format=har&match=redacted&q=status:500');
+        expect(harIds(redacted)).toEqual(['c']);
+        expect(redacted.json.log._detour).toEqual({ matched: 'redacted' });
+      });
+
+      it('leaves the JSON answer as it was, and rejects fields=summary and unknown formats', async () => {
+        await start({ initialBacklog: backlog });
+        expect(Object.keys((await call('GET', '/exchanges?format=json')).json)).toEqual(['exchanges']);
+        const summary = await call('GET', '/exchanges?format=har&fields=summary');
+        expect(summary.status).toBe(400);
+        expect(summary.json.error).toMatch(/fields=summary/);
+        expect((await call('GET', '/exchanges?format=csv')).status).toBe(400);
+      });
+
+      it('answers 409 for source=history when the session keeps no history, as the JSON answer does', async () => {
+        await start({ initialBacklog: backlog });
+        expect((await call('GET', '/exchanges?format=har&source=history')).status).toBe(409);
+      });
+    });
+
     describe('GET /exchanges/:id', () => {
       it('returns one exchange in full, bodies base64 as on the wire', async () => {
         await start({ initialBacklog: [exchange({ id: 'a b', responseBody: Buffer.from('{"ok":true}') })] });

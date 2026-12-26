@@ -7,14 +7,23 @@ import { loadScriptModule, resolveMockResponse, type MockResponse } from './acti
  * failure (e.g. an unreadable `bodyFile`) rather than crashing the proxy
  * or silently passing the request through.
  */
-export function tryResolveMock(
-  rule: Rule,
-  basePath: string,
-  allowExternalPaths: boolean,
-  onError: (message: string) => void,
-): MockResponse {
+export interface TryResolveMockOptions {
+  basePath: string;
+  allowExternalPaths: boolean;
+  /** The request's raw URL path (query string included), which a `bodyDir` rule maps to a file. */
+  requestPath: string;
+  onError: (message: string) => void;
+}
+
+export function tryResolveMock(rule: Rule, options: TryResolveMockOptions): MockResponse {
+  const { basePath, allowExternalPaths, requestPath, onError } = options;
   try {
-    return resolveMockResponse(rule.action as Extract<Rule['action'], { type: 'mock' }>, basePath, allowExternalPaths);
+    return resolveMockResponse(
+      rule.action as Extract<Rule['action'], { type: 'mock' }>,
+      basePath,
+      allowExternalPaths,
+      requestPath,
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     onError(message);

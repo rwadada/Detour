@@ -6,6 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import tls from 'node:tls';
+import zlib from 'node:zlib';
 import { execa, type Options } from 'execa';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import forge from 'node-forge';
@@ -110,6 +111,40 @@ function startEchoServer(): Promise<{ port: number; close: () => Promise<void> }
     server.listen(0, '127.0.0.1', () => {
       const address = server.address();
       if (!address || typeof address === 'string') return reject(new Error('failed to bind echo server'));
+      resolve({
+        port: address.port,
+        close: () => new Promise((res) => server.close(() => res())),
+      });
+    });
+  });
+}
+
+/**
+ * Starts a plain HTTP server that always answers with a gzip-compressed JSON
+ * body (`Content-Encoding: gzip`) plus an `X-Upstream` marker header — for
+ * proving a `rewrite` rule's `response.body.setFile` drops the encoding
+ * header that no longer describes the file's plain bytes, while keeping
+ * upstream's other headers.
+ */
+function startGzipJsonServer(): Promise<{ port: number; close: () => Promise<void> }> {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        const gz = zlib.gzipSync(Buffer.from(JSON.stringify({ from: 'upstream' }), 'utf8'));
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Content-Encoding': 'gzip',
+          'Content-Length': String(gz.length),
+          'X-Upstream': 'yes',
+        });
+        res.end(gz);
+      });
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (!address || typeof address === 'string') return reject(new Error('failed to bind gzip server'));
       resolve({
         port: address.port,
         close: () => new Promise((res) => server.close(() => res())),
@@ -2170,6 +2205,218 @@ describe('detour start (CLI, end-to-end)', () => {
     expect(result.status).toBe(201);
     expect(result.headers['x-added']).toBe('yes');
     expect(result.body).toBe('rewritten');
+  });
+
+  describe('rewrite body.setFile (map local)', () => {
+    function getRaw(
+      proxyPort: number,
+      url: string,
+    ): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
+      return new Promise((resolve, reject) => {
+        const req = http.request({ host: 'localhost', port: proxyPort, path: url, method: 'GET' }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () =>
+            resolve({
+              status: res.statusCode ?? 0,
+              headers: res.headers,
+              body: Buffer.concat(chunks).toString('utf8'),
+            }),
+          );
+        });
+        req.on('error', reject);
+        req.end();
+      });
+    }
+
+    it("serves a local file as the response body while keeping upstream's status/headers, dropping its Content-Encoding, and re-reading the file on every request", async () => {
+      echo = await startGzipJsonServer();
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'detour-e2e-'));
+      const url = `http://127.0.0.1:${echo.port}/api/users`;
+      const rulesPath = path.join(tmpDir, 'rules.json');
+      fs.mkdirSync(path.join(tmpDir, 'fixtures'));
+      const fixturePath = path.join(tmpDir, 'fixtures', 'users.json');
+      fs.writeFileSync(fixturePath, '{"from":"local file"}');
+      fs.writeFileSync(
+        rulesPath,
+        JSON.stringify({
+          rules: [
+            {
+              name: 'e2e-rewrite-set-file',
+              match: { url },
+              action: { type: 'rewrite', response: { body: { setFile: 'fixtures/users.json' } } },
+            },
+          ],
+        }),
+      );
+      cli = await startDetourCli(['--rules', rulesPath]);
+
+      const { socket, exchange: responseExchange } = await waitForExchange(cli.dashboardPort, 'response', url);
+      const first = await getRaw(cli.port, url);
+      expect(first.status).toBe(200);
+      // Plain bytes, readable without gunzip — the encoding header is gone.
+      expect(first.body).toBe('{"from":"local file"}');
+      expect(first.headers['content-encoding']).toBeUndefined();
+      expect(first.headers['x-upstream']).toBe('yes');
+      expect(first.headers['content-type']).toBe('application/json');
+      // The dashboard shows what the client got, decodable against the headers it lists.
+      const exchange = await responseExchange;
+      expect(exchange.responseHeaders?.['content-encoding']).toBeUndefined();
+      socket.close();
+
+      // Editing the file takes effect on the next request, no rules.json change needed.
+      fs.writeFileSync(fixturePath, '{"from":"edited file"}');
+      const second = await getRaw(cli.port, url);
+      expect(second.body).toBe('{"from":"edited file"}');
+    });
+
+    it("leaves upstream's response untouched (encoding included) and reports an error when the file is missing", async () => {
+      echo = await startGzipJsonServer();
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'detour-e2e-'));
+      const url = `http://127.0.0.1:${echo.port}/api/missing`;
+      const rulesPath = path.join(tmpDir, 'rules.json');
+      fs.writeFileSync(
+        rulesPath,
+        JSON.stringify({
+          rules: [
+            {
+              name: 'e2e-rewrite-set-file-missing',
+              match: { url },
+              action: { type: 'rewrite', response: { body: { setFile: 'does-not-exist.json' } } },
+            },
+          ],
+        }),
+      );
+      cli = await startDetourCli(['--rules', rulesPath]);
+
+      const socket = new WebSocket(`ws://localhost:${cli.dashboardPort}/ws?token=${E2E_DASHBOARD_TOKEN}`);
+      const errorEvent = new Promise<{ errorKind: string; message: string }>((resolve) => {
+        socket.on('message', (raw) => {
+          const message = JSON.parse(raw.toString()) as {
+            type: string;
+            event?: { errorKind: string; message: string };
+          };
+          if (message.type === 'error' && message.event?.errorKind === 'RULE_REWRITE_ERROR') resolve(message.event);
+        });
+      });
+      await new Promise<void>((resolve, reject) => {
+        socket.on('open', () => resolve());
+        socket.on('error', reject);
+      });
+
+      const result = await new Promise<{ headers: http.IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+        const req = http.request({ host: 'localhost', port: cli!.port, path: url, method: 'GET' }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => resolve({ headers: res.headers, body: Buffer.concat(chunks) }));
+        });
+        req.on('error', reject);
+        req.end();
+      });
+      expect(result.headers['content-encoding']).toBe('gzip');
+      expect(JSON.parse(zlib.gunzipSync(result.body).toString('utf8'))).toEqual({ from: 'upstream' });
+      const event = await errorEvent;
+      expect(event.message).toContain('e2e-rewrite-set-file-missing');
+      expect(event.message).toContain('does-not-exist.json');
+      socket.close();
+    });
+
+    it('sends a local file upstream as the request body', async () => {
+      echo = await startEchoServer();
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'detour-e2e-'));
+      const rulesPath = path.join(tmpDir, 'rules.json');
+      fs.writeFileSync(path.join(tmpDir, 'request-body.txt'), 'body from a file');
+      fs.writeFileSync(
+        rulesPath,
+        JSON.stringify({
+          rules: [
+            {
+              name: 'e2e-rewrite-request-set-file',
+              match: { url: `http://127.0.0.1:${echo.port}/submit` },
+              action: { type: 'rewrite', request: { body: { setFile: 'request-body.txt' } } },
+            },
+          ],
+        }),
+      );
+      cli = await startDetourCli(['--rules', rulesPath]);
+
+      const result = await postThroughProxy(cli.port, echo.port, '/submit', {
+        headers: { 'Content-Type': 'text/plain' },
+        body: Buffer.from('original body', 'utf8'),
+      });
+      expect(result.status).toBe(200);
+      expect(JSON.parse(result.body.toString('utf8')).body).toBe('body from a file');
+    });
+  });
+
+  describe('mock bodyDir (Map Local for a folder)', () => {
+    function getThroughProxy(
+      proxyPort: number,
+      url: string,
+    ): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
+      return new Promise((resolve, reject) => {
+        const req = http.request({ host: 'localhost', port: proxyPort, path: url, method: 'GET' }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () =>
+            resolve({
+              status: res.statusCode ?? 0,
+              headers: res.headers,
+              body: Buffer.concat(chunks).toString('utf8'),
+            }),
+          );
+        });
+        req.on('error', reject);
+        req.end();
+      });
+    }
+
+    it('serves files from a folder by URL path without ever contacting the upstream server', async () => {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'detour-e2e-'));
+      const served = path.join(tmpDir, 'fixtures', 'api');
+      fs.mkdirSync(path.join(served, 'users'), { recursive: true });
+      fs.writeFileSync(path.join(served, 'users', '42.json'), '{"id":42}');
+      fs.writeFileSync(path.join(served, 'index.html'), '<h1>home</h1>');
+      fs.writeFileSync(path.join(tmpDir, 'secret.txt'), 'SECRET');
+      // Port 1 has nothing listening: any request that reached "upstream" would fail.
+      const origin = 'http://127.0.0.1:1';
+      const rulesPath = path.join(tmpDir, 'rules.json');
+      fs.writeFileSync(
+        rulesPath,
+        JSON.stringify({
+          rules: [
+            {
+              name: 'e2e-mock-body-dir',
+              match: { url: `${origin}/v1/*` },
+              action: { type: 'mock', bodyDir: 'fixtures/api', bodyDirPrefix: '/v1/', headers: { 'X-Mapped': 'yes' } },
+            },
+          ],
+        }),
+      );
+      cli = await startDetourCli(['--rules', rulesPath]);
+
+      const user = await getThroughProxy(cli.port, `${origin}/v1/users/42?page=2`);
+      expect(user.status).toBe(200);
+      expect(user.body).toBe('{"id":42}');
+      expect(user.headers['content-type']).toBe('application/json; charset=utf-8');
+      expect(user.headers['x-mapped']).toBe('yes');
+
+      const home = await getThroughProxy(cli.port, `${origin}/v1/`);
+      expect(home.body).toBe('<h1>home</h1>');
+      expect(home.headers['content-type']).toBe('text/html; charset=utf-8');
+
+      const missing = await getThroughProxy(cli.port, `${origin}/v1/users/7`);
+      expect(missing.status).toBe(404);
+      expect(missing.body).toContain('users/7.json');
+
+      const escape = await getThroughProxy(cli.port, `${origin}/v1/..%2F..%2Fsecret.txt`);
+      expect(escape.status).toBe(400);
+      expect(escape.body).not.toContain('SECRET');
+
+      // A file added while running is picked up on the next request.
+      fs.writeFileSync(path.join(served, 'users', '7.json'), '{"id":7}');
+      expect((await getThroughProxy(cli.port, `${origin}/v1/users/7`)).body).toBe('{"id":7}');
+    });
   });
 
   describe('intercept on/off (issue #11)', () => {

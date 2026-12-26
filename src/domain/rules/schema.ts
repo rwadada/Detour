@@ -1,6 +1,6 @@
 import Ajv, { type ErrorObject } from 'ajv';
 import { MATCH_JSON_SCHEMA, validateMatchSemantics } from './matchSchema';
-import type { BodyReplace, Rule, RulesFile } from './types';
+import type { BodyReplace, MockAction, Rule, RulesFile } from './types';
 
 const headerRewriteSchema = {
   type: 'object',
@@ -59,6 +59,7 @@ const bodyRewriteSchema = {
   additionalProperties: false,
   properties: {
     set: {},
+    setFile: { type: 'string', minLength: 1 },
     replace: bodyReplaceSchema,
     // Merge patches only make sense as an object (RFC 7396) — a bare
     // scalar/array would just be a confusing spelling of `set`.
@@ -121,6 +122,8 @@ export const RULES_JSON_SCHEMA = {
         headers: { type: 'object', additionalProperties: { type: 'string' } },
         body: {},
         bodyFile: { type: 'string', minLength: 1 },
+        bodyDir: { type: 'string', minLength: 1 },
+        bodyDirPrefix: { type: 'string', pattern: '^/' },
         delayMs: { type: 'integer', minimum: 0 },
         simulate: { enum: ['timeout', 'close'] },
         // See `MockAction.responses`'s doc comment (issue #181). `minItems:
@@ -239,6 +242,16 @@ function validateReplaceSteps(
   }
 }
 
+/** `mock.bodyDir` picks the response itself, so it can't sit beside another body source or a sequence. */
+function validateMockBodyDir(action: MockAction, at: string, errors: string[]): void {
+  if (action.bodyDir === undefined) {
+    if (action.bodyDirPrefix !== undefined) errors.push(`${at}: action.bodyDirPrefix is only used with action.bodyDir`);
+    return;
+  }
+  const conflicts = (['body', 'bodyFile', 'simulate', 'responses'] as const).filter((key) => action[key] !== undefined);
+  for (const key of conflicts) errors.push(`${at}: action.bodyDir cannot be combined with action.${key}`);
+}
+
 /** Rules a schema alone can't express (duplicate names, ambiguous mock body). */
 // eslint-disable-next-line max-lines-per-function, sonarjs/cognitive-complexity -- linear per-rule semantic validation table (issue #207)
 function validateSemantics(data: RulesFile): string[] {
@@ -262,6 +275,7 @@ function validateSemantics(data: RulesFile): string[] {
       ) {
         errors.push(`rules[${index}] (${label}): action.simulate cannot be combined with action.body/action.bodyFile`);
       }
+      validateMockBodyDir(rule.action, `rules[${index}] (${label})`, errors);
       // Same two checks, applied to each step of `responses` individually
       // (issue #181) — a step's fields are self-contained (see
       // `pickMockAction`'s doc comment on why `body`/`bodyFile` don't merge
@@ -344,6 +358,14 @@ function validateSemantics(data: RulesFile): string[] {
         errors.push(
           `rules[${index}] (${label}): action.request.path.set "${pathSet}" must start with "/" — it replaces the request's URL path, which always begins with "/"`,
         );
+      }
+      for (const side of ['request', 'response'] as const) {
+        const body = rule.action[side]?.body;
+        if (body?.set !== undefined && body.setFile !== undefined) {
+          errors.push(
+            `rules[${index}] (${label}): action.${side}.body.set and action.${side}.body.setFile cannot both be set`,
+          );
+        }
       }
       validateReplaceSteps(rule.action.request?.path?.replace, index, label, 'action.request.path', errors);
       validateReplaceSteps(rule.action.request?.body?.replace, index, label, 'action.request.body', errors);

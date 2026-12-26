@@ -15,4 +15,11 @@ export interface ExchangeContext {
   rewriteRules?: Rule[];
   scriptModule?: ScriptModule;
   scriptRequestBody?: Buffer;
+  /**
+   * A `rewrite` rule's `response.body.setFile` contents, read by the
+   * response handler (which runs before `onResponseHeaders`) so the headers
+   * handler knows to drop upstream's `Content-Encoding` — the file replaces
+   * the encoded body with plain bytes.
+   */
+  responseBodyFile?: Buffer;
 }
