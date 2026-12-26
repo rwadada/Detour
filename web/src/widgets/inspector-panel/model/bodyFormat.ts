@@ -4,15 +4,7 @@
  * today's behavior (`'text'`: try pretty-printing as JSON, else raw text).
  */
 export type BodyFormat =
-  | 'image'
-  | 'html'
-  | 'css'
-  | 'javascript'
-  | 'json'
-  | 'xml'
-  | 'form-urlencoded'
-  | 'multipart'
-  | 'text';
+  'image' | 'html' | 'css' | 'javascript' | 'json' | 'xml' | 'form-urlencoded' | 'multipart' | 'text';
 
 /** Classifies a `Content-Type` header value (parameters like `; charset=utf-8` ignored) into a `BodyFormat`. */
 export function detectBodyFormat(contentType: string | undefined): BodyFormat {

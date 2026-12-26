@@ -92,6 +92,10 @@ jobs:
             exit 1
           fi
 
+      # npm 11 for the same reason as pr.yml's `verify` job: the npm 10.9
+      # bundled with Node 22.12.0 rejects Dependabot's lockfiles.
+      - run: npm install -g npm@11.21.3
+
       # `npm ci` for a deterministic install matching the committed lockfile
       # exactly — the one package it doesn't get right (the next step) is
       # handled explicitly below rather than by loosening this to `npm

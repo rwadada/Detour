@@ -25,8 +25,7 @@ interface SpawnDaemonChildOptions {
 }
 
 type ChildMessage =
-  | { type: 'ready'; proxyPort: number; dashboardPort?: number }
-  | { type: 'error'; message: string; exitCode: number };
+  { type: 'ready'; proxyPort: number; dashboardPort?: number } | { type: 'error'; message: string; exitCode: number };
 
 function isChildMessage(value: unknown): value is ChildMessage {
   if (typeof value !== 'object' || value === null || !('type' in value)) return false;
