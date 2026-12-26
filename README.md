@@ -178,7 +178,7 @@ During development, run `npm run dev` to watch and run the TypeScript sources di
 - `npm run format:check` / `npm run format`: Biome — check or auto-fix formatting across `src/` and `web/src/`
 - `npm run typecheck`: type-checks both the CLI and the dashboard
 - `npm run lint`: ESLint (`typescript-eslint` + `eslint-plugin-sonarjs`, plus `@vitest/eslint-plugin` on test files — catches an assertion-free test or a `.skip`/`.only` left in) across `src/` and `web/src/`
-- `npm run check:single-copies`: fails when `package-lock.json` installs a second copy of a package the root and `web/` must share, or when `web/src` grows its own copy of a module it imports from `src/domain` (today the search box's filter language)
+- `npm run check:single-copies`: fails when `package-lock.json` installs a second copy of a package the root and `web/` must share, or when `web/src` grows its own copy of a module it imports from `src/domain` (today the search box's filter language and HAR export)
 - `npm run dep-cruise`: dependency-cruiser — fails on circular imports (each package's own module graph; the dashboard imports only a few environment-neutral `src/domain` modules, through its `@detour/domain/*` alias)
 - `npm run dup-check`: jscpd — fails if duplicated code exceeds the configured threshold (see `.jscpd.json` for what's already accounted for, e.g. `ringBuffer.ts`'s intentional backend/frontend mirror)
 - `npm test` / `npm run test:coverage`: the CLI package's unit tests (Vitest, `src/**/*.test.ts` — the rule engine and the rest of the pure domain/usecase logic, plus the adapters with behavior worth testing directly: the dashboard server, the fixture store, the assertion evaluator). `test:coverage` additionally enforces branch (C1) coverage ≥85% on the pure-logic surface `vitest.config.ts`'s `coverage.include` names
@@ -355,6 +355,7 @@ It is **off by default** and, when on, deliberately narrow: bound to `127.0.0.1`
 | `POST /reset` | starts every sequential mock (`responses`) over from its first step and forgets the captured exchanges — what a test wants between cases |
 | `GET /exchanges?url=…&method=…&status=…&since=<epoch ms>&limit=<n>` | what went through, oldest first (`url` is a case-insensitive substring; `limit` keeps the most recent *n*). Bodies are base64, as in the dashboard |
 | `GET /exchanges?order=newest&q=<filter>&until=<epoch ms>&fields=summary&source=live\|history` | newest first, a page at a time: `{ exchanges, hasMore, next: { before, beforeId } }` — pass `before`/`beforeId` back for the next page. `q` takes the dashboard's filter language (`status:5xx host:api.example.com -method:OPTIONS`); `fields=summary` leaves out headers and bodies; `source=history` reads the `--persist` database (`409` without it); `match=redacted` matches `q` and `url` against the exchange as `detour mcp` shows it with redaction on, and says `matched: "redacted"` in its answer (the exchanges returned are not redacted) |
+| `GET /exchanges?format=har&q=<filter>` | the same selection as a HAR 1.2 document — the file the dashboard's Export menu writes, so `q` gives a script the filtered export the toolbar filter gives you. Every parameter above applies (not `fields=summary`: `400`); entries are oldest first even for an `order=newest` page, whose `source`/`hasMore`/`next` go in `log._detour`. Like the JSON answer and the dashboard's export, it is not redacted: headers and bodies are as captured |
 | `GET /exchanges/<id>` | one exchange in full, from the live backlog or the `--persist` history: `{ exchange, source }`; `404` if there's no such id |
 | `PUT /throttle` `{ enabled, downKbps, upKbps, latencyMs, packetLossPct }` | sets the network-conditions profile |
 | `PUT /block-hosts` `{ "hosts": [...], "mode": "forbidden" \| "reset" }` | sets the Block Hosts list (patterns match `host`, or `host:port` for a non-default port) |
@@ -373,6 +374,10 @@ curl -sf -X POST -H "$AUTH" http://127.0.0.1:8090/reset
 
 # assert on what it actually sent
 curl -sf -H "$AUTH" 'http://127.0.0.1:8090/exchanges?url=/api/orders&method=POST' | jq '.exchanges | length'
+
+# save just the failing requests as a HAR, for a bug report or `detour record --from-har`
+curl -sf -G -H "$AUTH" --data-urlencode 'q=status:5xx host:api.example.com' -d format=har \
+  http://127.0.0.1:8090/exchanges -o failures.har
 ```
 
 With Node (18+, global `fetch`):
