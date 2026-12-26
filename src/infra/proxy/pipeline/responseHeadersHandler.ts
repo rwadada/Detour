@@ -1,4 +1,5 @@
 import type { ExchangeRegistry } from '../../../domain/exchange/exchangeRegistry';
+import { deleteHeader } from '../../../domain/exchange/headers';
 import { applyResponseHeaderRewrite } from '../actionsRuntime';
 import type { OnRequestParams } from '../engine/types';
 import type { createResponseBreakpointHandler } from './responseBreakpoint';
@@ -38,6 +39,12 @@ export function createResponseHeadersHandler(deps: ResponseHeadersHandlerDeps): 
       if (r.action.type !== 'rewrite' || !r.action.response) continue;
       applyResponseHeaderRewrite(ctx, r.action.response);
       appliedResponseHeaderRewrite = true;
+    }
+    // A `setFile` body (read by the response handler, which runs first)
+    // replaces upstream's possibly gzip'd bytes with the file's plain ones,
+    // so upstream's Content-Encoding no longer describes what's sent.
+    if (context?.responseBodyFile && ctx.serverToProxyResponse) {
+      deleteHeader(ctx.serverToProxyResponse.headers, 'content-encoding');
     }
     if (appliedResponseHeaderRewrite) {
       // Re-sync the dashboard-visible snapshot from what was actually just

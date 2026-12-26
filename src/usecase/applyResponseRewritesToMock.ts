@@ -23,8 +23,17 @@ import { selectLastMatchingBodyRewriteRule } from './selectBodyRewriteRule';
  * Mutates and returns the same `mock` object (matching `applyHeaderRewrite`'s
  * own in-place convention) rather than cloning — call sites hold onto the
  * same reference throughout, and rewriting is one-shot per mocked exchange.
+ *
+ * `readSetFile` reads the selected rule's `response.body.setFile` (only
+ * called when it's set): it returns the file's bytes, or `null` when the
+ * file couldn't be read (the caller has already reported why), in which case
+ * the mock's body is left as it was.
  */
-export function applyResponseRewritesToMock(mock: MockResponse, rewrites: readonly Rule[]): MockResponse {
+export function applyResponseRewritesToMock(
+  mock: MockResponse,
+  rewrites: readonly Rule[],
+  readSetFile: (rule: Rule) => Buffer | null = () => null,
+): MockResponse {
   for (const rule of rewrites) {
     if (rule.action.type !== 'rewrite' || !rule.action.response) continue;
     if (rule.action.response.status !== undefined) {
@@ -40,8 +49,12 @@ export function applyResponseRewritesToMock(mock: MockResponse, rewrites: readon
   }
 
   const responseBodyRewriteRule = selectLastMatchingBodyRewriteRule(rewrites, 'response');
-  if (responseBodyRewriteRule && responseBodyRewriteRule.action.type === 'rewrite') {
-    mock.body = applyBodyRewrite(mock.body, responseBodyRewriteRule.action.response!.body!);
+  const bodyRewrite =
+    responseBodyRewriteRule?.action.type === 'rewrite' ? responseBodyRewriteRule.action.response?.body : undefined;
+  const setFileBytes =
+    bodyRewrite?.setFile !== undefined && responseBodyRewriteRule ? readSetFile(responseBodyRewriteRule) : undefined;
+  if (bodyRewrite && setFileBytes !== null) {
+    mock.body = applyBodyRewrite(mock.body, bodyRewrite, setFileBytes);
     // The mock was built with Content-Length set from its *original* body —
     // stale now, and left in place would frame the response wrong (the
     // client parses exactly that many bytes as this response, corrupting

@@ -59,6 +59,7 @@ const bodyRewriteSchema = {
   additionalProperties: false,
   properties: {
     set: {},
+    setFile: { type: 'string', minLength: 1 },
     replace: bodyReplaceSchema,
     // Merge patches only make sense as an object (RFC 7396) — a bare
     // scalar/array would just be a confusing spelling of `set`.
@@ -344,6 +345,14 @@ function validateSemantics(data: RulesFile): string[] {
         errors.push(
           `rules[${index}] (${label}): action.request.path.set "${pathSet}" must start with "/" — it replaces the request's URL path, which always begins with "/"`,
         );
+      }
+      for (const side of ['request', 'response'] as const) {
+        const body = rule.action[side]?.body;
+        if (body?.set !== undefined && body.setFile !== undefined) {
+          errors.push(
+            `rules[${index}] (${label}): action.${side}.body.set and action.${side}.body.setFile cannot both be set`,
+          );
+        }
       }
       validateReplaceSteps(rule.action.request?.path?.replace, index, label, 'action.request.path', errors);
       validateReplaceSteps(rule.action.request?.body?.replace, index, label, 'action.request.body', errors);

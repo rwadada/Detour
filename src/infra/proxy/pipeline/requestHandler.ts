@@ -4,6 +4,7 @@ import { REDACTED } from '../../../domain/exchange/redaction';
 import { BodyCapture } from '../../../domain/exchange/bodyCapture';
 import type { ExchangeRegistry } from '../../../domain/exchange/exchangeRegistry';
 import type { CapturedExchange } from '../../../domain/exchange/types';
+import type { Rule } from '../../../domain/rules/types';
 import { BandwidthState, transferDelayMs } from '../../../domain/throttle/bandwidth';
 import { applyResponseRewritesToMock } from '../../../usecase/applyResponseRewritesToMock';
 import { decideRequestAction } from '../../../usecase/decideRequestAction';
@@ -16,6 +17,7 @@ import {
   applyRouteAction,
   sendMockResponse,
   sendMockSimulate,
+  tryReadBodyRewriteFile,
   type MockResponse,
 } from '../actionsRuntime';
 import type { ClientProcessDirectory } from '../clientProcessLookup';
@@ -199,9 +201,20 @@ export function createRequestHandler(deps: RequestHandlerDeps): OnRequestParams 
         if (r.action.type !== 'rewrite' || !r.action.request) continue;
         applyRequestRewrite(ctx, { ...r.action.request, body: undefined });
       }
+      const reportRewriteError = (message: string) =>
+        eventBus.emit('error', { id: ctx.uuid, errorKind: 'RULE_REWRITE_ERROR', message });
+      const readRewriteFile = (rule: Rule, side: 'request' | 'response') =>
+        tryReadBodyRewriteFile(rule, side, {
+          basePath: snapshot.ruleEngine!.basePath,
+          allowExternalPaths: snapshot.ruleEngine!.allowExternalScriptPaths,
+          onError: reportRewriteError,
+        });
       const requestBodyRewriteRule = selectLastMatchingBodyRewriteRule(action.rewrites, 'request');
       if (requestBodyRewriteRule && requestBodyRewriteRule.action.type === 'rewrite') {
-        applyRequestRewrite(ctx, { body: requestBodyRewriteRule.action.request!.body });
+        // A `setFile` that can't be read leaves the request body as the
+        // client sent it (already reported) rather than half-applying the rule.
+        const file = readRewriteFile(requestBodyRewriteRule, 'request');
+        if (file.ok) applyRequestRewrite(ctx, { body: requestBodyRewriteRule.action.request!.body }, file.bytes);
       }
       if (action.rewrites.some((r) => r.action.type === 'rewrite' && r.action.request)) {
         const opts = ctx.proxyToServerRequestOptions;
@@ -227,7 +240,12 @@ export function createRequestHandler(deps: RequestHandlerDeps): OnRequestParams 
               },
             );
 
-        if (mock) applyResponseRewritesToMock(mock, action.rewrites);
+        if (mock) {
+          applyResponseRewritesToMock(mock, action.rewrites, (rule) => {
+            const file = readRewriteFile(rule, 'response');
+            return file.ok ? (file.bytes ?? null) : null;
+          });
+        }
 
         const requestCapture = captureClientRequestBody(ctx, exchange);
 

@@ -22,8 +22,16 @@ function jsonMergePatch(target: unknown, patch: unknown): unknown {
  * Applies a `BodyRewrite`'s `set`/`replace`/`merge` steps to a body buffer,
  * per the ordering described on `BodyRewrite`'s doc comment. Pure — takes
  * and returns plain buffers, with no notion of a request/response stream.
+ *
+ * `setFileBytes` is `rewrite.setFile`'s contents, already read off disk by
+ * the caller (reading files is Infrastructure's job — see
+ * `readBodyRewriteFile`). When given, it becomes the body outright. A
+ * `setFile` the caller couldn't read is passed as `undefined` and leaves the
+ * body untouched rather than falling through to `replace`/`merge`, which
+ * were never meant to run on this rule's body.
  */
-export function applyBodyRewrite(original: Buffer, rewrite: BodyRewrite): Buffer {
+export function applyBodyRewrite(original: Buffer, rewrite: BodyRewrite, setFileBytes?: Buffer): Buffer {
+  if (rewrite.setFile !== undefined) return setFileBytes ?? original;
   if (rewrite.set !== undefined) {
     return typeof rewrite.set === 'string'
       ? Buffer.from(rewrite.set, 'utf8')
