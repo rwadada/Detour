@@ -7,7 +7,8 @@ import { applyQueryRewrite } from '../../domain/rules/queryRewrite';
 import { computeRouteTarget } from '../../domain/rules/routeAction';
 import { resolveRulePath } from '../../domain/rules/safeRulePath';
 import type { ScriptModule } from '../../domain/rules/scriptAction';
-import type { BodyRewrite, MockAction, RewriteAction, RouteAction, ScriptAction } from '../../domain/rules/types';
+import type { BodyRewrite, MockAction, RewriteAction, RouteAction, Rule, ScriptAction } from '../../domain/rules/types';
+import { readBodyRewriteFile } from '../../usecase/readBodyRewriteFile';
 import { resolveMockAction } from '../../usecase/resolveMockAction';
 import { resolveMockDirAction } from '../../usecase/resolveMockDirAction';
 import { fsMockBodyDirReader } from '../fs/mockBodyDirReader';
@@ -104,14 +105,14 @@ export function applyRouteAction(ctx: IContext, action: RouteAction): void {
  * for dropping the upstream Content-Length header beforehand, since the
  * rewritten body's length isn't known until the original has fully arrived.
  */
-function installRequestBodyRewrite(ctx: IContext, rewrite: BodyRewrite): void {
+function installRequestBodyRewrite(ctx: IContext, rewrite: BodyRewrite, setFileBytes?: Buffer): void {
   const chunks: Buffer[] = [];
   ctx.onRequestData((_dataCtx, chunk, cb) => {
     chunks.push(chunk);
     return cb(undefined, Buffer.alloc(0));
   });
   ctx.onRequestEnd((_endCtx, cb) => {
-    const rewritten = applyBodyRewrite(Buffer.concat(chunks), rewrite);
+    const rewritten = applyBodyRewrite(Buffer.concat(chunks), rewrite, setFileBytes);
     if (rewritten.length > 0) ctx.proxyToServerRequest?.write(rewritten);
     return cb();
   });
@@ -121,11 +122,14 @@ function installRequestBodyRewrite(ctx: IContext, rewrite: BodyRewrite): void {
  * Buffers the whole incoming response body, rewrites it, and writes the
  * result to the client once the upstream response has finished.
  * `onFinalSize` reports the byte count actually sent, for logging.
+ * `setFileBytes` is `rewrite.setFile`'s contents, already read by the
+ * caller (see `tryReadBodyRewriteFile`).
  */
 export function installResponseBodyRewrite(
   ctx: IContext,
   rewrite: BodyRewrite,
   onFinalSize?: (size: number) => void,
+  setFileBytes?: Buffer,
 ): void {
   const chunks: Buffer[] = [];
   ctx.onResponseData((_dataCtx, chunk, cb) => {
@@ -133,15 +137,23 @@ export function installResponseBodyRewrite(
     return cb(undefined, Buffer.alloc(0));
   });
   ctx.onResponseEnd((_endCtx, cb) => {
-    const rewritten = applyBodyRewrite(Buffer.concat(chunks), rewrite);
+    const rewritten = applyBodyRewrite(Buffer.concat(chunks), rewrite, setFileBytes);
     onFinalSize?.(rewritten.length);
     if (rewritten.length > 0) ctx.proxyToClientResponse.write(rewritten);
     return cb();
   });
 }
 
-/** Applies a rewrite rule's path/query-string/header changes, and sets up body rewriting if requested. */
-export function applyRequestRewrite(ctx: IContext, rewrite: NonNullable<RewriteAction['request']>): void {
+/**
+ * Applies a rewrite rule's path/query-string/header changes, and sets up
+ * body rewriting if requested. `bodySetFileBytes` is `rewrite.body.setFile`'s
+ * contents, already read by the caller (see `tryReadBodyRewriteFile`).
+ */
+export function applyRequestRewrite(
+  ctx: IContext,
+  rewrite: NonNullable<RewriteAction['request']>,
+  bodySetFileBytes?: Buffer,
+): void {
   const opts = ctx.proxyToServerRequestOptions;
   if (!opts) return;
   applyPathRewrite(opts, rewrite.path);
@@ -153,7 +165,51 @@ export function applyRequestRewrite(ctx: IContext, rewrite: NonNullable<RewriteA
     // `rewrite.headers.set`, which can spell this header with any casing
     // (e.g. `Content-Length`), and a plain bracket delete would miss it.
     deleteHeader(opts.headers, 'content-length');
-    installRequestBodyRewrite(ctx, rewrite.body);
+    // A `setFile` body is the file's plain bytes, so a client's own
+    // Content-Encoding (a gzip'd upload, say) no longer describes it.
+    if (bodySetFileBytes) deleteHeader(opts.headers, 'content-encoding');
+    installRequestBodyRewrite(ctx, rewrite.body, bodySetFileBytes);
+  }
+}
+
+/** The outcome of `tryReadBodyRewriteFile`: `ok: false` means `setFile` was set but couldn't be read (already reported). */
+export type BodyRewriteFileResult = { ok: true; bytes: Buffer | undefined } | { ok: false };
+
+/**
+ * Reads a `rewrite` rule's `request.body.setFile`/`response.body.setFile`
+ * off disk, reporting (via `onError`) rather than throwing if it's missing,
+ * unreadable or resolves outside rules.json's directory — same philosophy as
+ * `tryResolveMock`/`tryLoadScriptModule`: a broken rule shouldn't take down
+ * the proxy. On `ok: false` the caller leaves that body untouched (see
+ * `BodyRewrite.setFile`'s doc comment). `ok: true` with `bytes: undefined`
+ * means the rule has no `setFile` at all.
+ *
+ * Read on every call, not cached, so an edit to the file shows up on the
+ * very next matching exchange.
+ */
+export function tryReadBodyRewriteFile(
+  rule: Rule,
+  side: 'request' | 'response',
+  options: { basePath: string; allowExternalPaths: boolean; onError: (message: string) => void },
+): BodyRewriteFileResult {
+  if (rule.action.type !== 'rewrite') return { ok: true, bytes: undefined };
+  const body = rule.action[side]?.body;
+  if (body?.setFile === undefined) return { ok: true, bytes: undefined };
+  try {
+    return {
+      ok: true,
+      bytes: readBodyRewriteFile(body, side, {
+        basePath: options.basePath,
+        fileReader: fsMockBodyFileReader,
+        allowExternalPaths: options.allowExternalPaths,
+      }),
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    options.onError(
+      `rule "${rule.name}": failed to read ${side}.body.setFile "${body.setFile}": ${message} — the ${side} body was left unchanged`,
+    );
+    return { ok: false };
   }
 }
 

@@ -12,6 +12,26 @@ function rewriteRule(name: string, response: RewriteAction['response']): Rule {
 }
 
 describe('applyResponseRewritesToMock', () => {
+  it("replaces the mock body with the selected rule's setFile bytes, read through the given callback", () => {
+    const mock = mockResponse({ headers: { 'Content-Length': '8' } });
+    const rule = rewriteRule('from-file', { body: { setFile: 'a.json' } });
+    const asked: string[] = [];
+    applyResponseRewritesToMock(mock, [rule], (r) => {
+      asked.push(r.name);
+      return Buffer.from('{"from":"file"}');
+    });
+    expect(asked).toEqual(['from-file']);
+    expect(mock.body.toString('utf8')).toBe('{"from":"file"}');
+    expect(mock.headers['Content-Length']).toBeUndefined();
+  });
+
+  it('leaves the mock body (and its Content-Length) alone when the setFile could not be read', () => {
+    const mock = mockResponse({ headers: { 'Content-Length': '8' } });
+    applyResponseRewritesToMock(mock, [rewriteRule('from-file', { body: { setFile: 'missing.json' } })], () => null);
+    expect(mock.body.toString('utf8')).toBe('original');
+    expect(mock.headers['Content-Length']).toBe('8');
+  });
+
   it('applies a matching rewrite rule to a mock response — the PR #150 bug: a mock never streams through onResponseHeaders/onResponse, so without this a matching rewrite silently never took effect', () => {
     const mock = mockResponse();
     const rule = rewriteRule('add-header', { headers: { set: { 'x-rewritten': 'yes' } } });

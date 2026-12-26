@@ -4,7 +4,7 @@ import { BandwidthState, transferDelayMs } from '../../../domain/throttle/bandwi
 import type { ProxyRuntimeState } from '../../../usecase/proxyRuntimeState';
 import { selectLastMatchingBodyRewriteRule } from '../../../usecase/selectBodyRewriteRule';
 import type { DetourEventBus } from '../../eventBus';
-import { installResponseBodyRewrite } from '../actionsRuntime';
+import { installResponseBodyRewrite, tryReadBodyRewriteFile } from '../actionsRuntime';
 import { attachCertificate, attachTiming, attachUpstreamProtocol } from '../attachTiming';
 import type { OnRequestParams } from '../engine/types';
 import { tryLoadScriptModule } from '../scriptModuleLoader';
@@ -92,6 +92,22 @@ export function createResponseHandler(deps: ResponseHandlerDeps): OnRequestParam
     // *last* one actually does (see `selectLastMatchingBodyRewriteRule`'s
     // doc comment for why chaining more than one isn't safe).
     const responseBodyRewriteRule = selectLastMatchingBodyRewriteRule(context?.rewriteRules ?? [], 'response');
+    // Read a `setFile` now, before `onResponseHeaders` flushes the headers,
+    // so a read failure can still fall back to forwarding upstream's body
+    // (and its Content-Encoding) untouched — see `BodyRewrite.setFile`.
+    let responseBodyRewrite =
+      responseBodyRewriteRule?.action.type === 'rewrite' ? responseBodyRewriteRule.action.response?.body : undefined;
+    let responseBodyFile: Buffer | undefined;
+    if (responseBodyRewriteRule && responseBodyRewrite?.setFile !== undefined) {
+      const file = tryReadBodyRewriteFile(responseBodyRewriteRule, 'response', {
+        basePath: snapshot.ruleEngine!.basePath,
+        allowExternalPaths: snapshot.ruleEngine!.allowExternalScriptPaths,
+        onError: (message) => eventBus.emit('error', { id: ctx.uuid, errorKind: 'RULE_REWRITE_ERROR', message }),
+      });
+      if (file.ok) responseBodyFile = file.bytes;
+      else responseBodyRewrite = undefined;
+      if (context) context.responseBodyFile = responseBodyFile;
+    }
 
     const throttleState = snapshot.throttleState;
     const responseCapture = new BodyCapture();
@@ -102,9 +118,7 @@ export function createResponseHandler(deps: ResponseHandlerDeps): OnRequestParam
     // registered *after* this one (right below), so if this hook reduced
     // every chunk to empty first, the rewrite would see nothing to rewrite.
     const throttleDownload =
-      throttleState.enabled &&
-      (throttleState.downKbps > 0 || throttleState.packetLossPct > 0) &&
-      !responseBodyRewriteRule;
+      throttleState.enabled && (throttleState.downKbps > 0 || throttleState.packetLossPct > 0) && !responseBodyRewrite;
     const downBandwidth = new BandwidthState();
     ctx.onResponseData((_dataCtx, chunk, cb) => {
       if (exchange) {
@@ -117,10 +131,15 @@ export function createResponseHandler(deps: ResponseHandlerDeps): OnRequestParam
       else cb(undefined, chunk);
     });
 
-    if (responseBodyRewriteRule && responseBodyRewriteRule.action.type === 'rewrite') {
-      installResponseBodyRewrite(ctx, responseBodyRewriteRule.action.response!.body!, (finalSize) => {
-        if (exchange) exchange.responseBodySize = finalSize;
-      });
+    if (responseBodyRewrite) {
+      installResponseBodyRewrite(
+        ctx,
+        responseBodyRewrite,
+        (finalSize) => {
+          if (exchange) exchange.responseBodySize = finalSize;
+        },
+        responseBodyFile,
+      );
     }
 
     ctx.onResponseEnd((_endCtx, cb) => {
@@ -132,10 +151,13 @@ export function createResponseHandler(deps: ResponseHandlerDeps): OnRequestParam
         attachTiming(exchange, ctx);
         attachCertificate(exchange, ctx);
         attachUpstreamProtocol(exchange, ctx);
-        // Captures the pre-rewrite body (mirroring responseBodySize's
-        // accounting above) — the dashboard shows what actually came from
-        // upstream, not what a rewrite rule replaced it with.
-        responseCapture.applyTo(exchange, 'response');
+        // Captures the pre-rewrite body — the dashboard shows what actually
+        // came from upstream, not what a rewrite rule replaced it with. The
+        // exception is a `setFile` body: the headers shown have already
+        // lost upstream's Content-Encoding (see `responseBodyFile`), so the
+        // upstream bytes couldn't be decoded against them, and the file is
+        // what the client actually received.
+        (responseBodyFile ? BodyCapture.of(responseBodyFile) : responseCapture).applyTo(exchange, 'response');
         eventBus.emit('response', exchange);
       }
       exchangeRegistry.finalize(ctx.uuid);

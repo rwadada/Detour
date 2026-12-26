@@ -22,7 +22,8 @@
     "paths": {
       "@/*": ["./src/*"],
       // A few modules of the CLI package's Domain layer are shared with the dashboard rather than copied
-      // (today: src/domain/exchange/filterExpression.ts, the search box's filter language). Such a module
+      // (today: src/domain/exchange/filterExpression.ts, the search box's filter language, and
+      // src/domain/exchange/harExport.ts, HAR export shared with the control API). Such a module
       // must import nothing and use no Node-only API — this config has no Node types, so the dashboard's
       // type-check fails if one ever does. Everything else under src/ stays out of reach of the page; the
       // dashboard WebSocket protocol in particular is still mirrored (see protocol-parity/check.ts).

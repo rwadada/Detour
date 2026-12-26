@@ -190,6 +190,10 @@ describe('bodyRewriteMode', () => {
     expect(bodyRewriteMode({ set: { a: 1 } })).toBe('set');
   });
 
+  it('is "file" when setFile is present', () => {
+    expect(bodyRewriteMode({ setFile: 'fixtures/users.json' })).toBe('file');
+  });
+
   it('is "transform" when replace has entries', () => {
     expect(bodyRewriteMode({ replace: [{ find: 'a', replacement: 'b' }] })).toBe('transform');
   });

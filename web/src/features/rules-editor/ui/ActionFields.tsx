@@ -577,6 +577,7 @@ function BodyRewriteFields({
 }) {
   const [mode, setMode] = useState<BodyRewriteMode>(() => bodyRewriteMode(value));
   const [setText, setSetText] = useState(() => bodyValueToText(value?.set));
+  const [fileText, setFileText] = useState(() => value?.setFile ?? '');
   const [mergeText, setMergeText] = useState(() => bodyValueToText(value?.merge));
   const [replaceRows, setReplaceRows] = useState<BodyReplace[]>(() => value?.replace ?? []);
 
@@ -595,10 +596,16 @@ function BodyRewriteFields({
     onChange(Object.keys(next).length > 0 ? next : undefined);
   };
 
-  const emit = (nextMode: BodyRewriteMode, overrides: { setText?: string } = {}) => {
+  const emit = (nextMode: BodyRewriteMode, overrides: { setText?: string; fileText?: string } = {}) => {
     if (nextMode !== 'transform') onMergeError?.(null);
     if (nextMode === 'none') return onChange(undefined);
     if (nextMode === 'set') return onChange({ set: parseBodyValue(overrides.setText ?? setText) });
+    if (nextMode === 'file') {
+      // An empty path would fail validation (`setFile` needs minLength 1) —
+      // emit nothing until a path is typed, same as Mock's own body file field.
+      const path = overrides.fileText ?? fileText;
+      return onChange(path ? { setFile: path } : undefined);
+    }
     return emitTransform();
   };
 
@@ -615,6 +622,7 @@ function BodyRewriteFields({
         >
           <option value="none">Don't touch it</option>
           <option value="set">Replace it entirely</option>
+          <option value="file">Replace it with a local file</option>
           <option value="transform">Find &amp; replace text, or merge JSON</option>
         </Select>
       </Field>
@@ -628,6 +636,19 @@ function BodyRewriteFields({
             emit('set', { setText: text });
           }}
         />
+      )}
+
+      {mode === 'file' && (
+        <Field label="Body file path">
+          <Input
+            value={fileText}
+            placeholder="path/to/body.json (relative to rules.json)"
+            onChange={(e) => {
+              setFileText(e.target.value);
+              emit('file', { fileText: e.target.value });
+            }}
+          />
+        </Field>
       )}
 
       {mode === 'transform' && (

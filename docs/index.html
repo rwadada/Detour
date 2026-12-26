@@ -771,7 +771,7 @@ npm start -- start</pre>
             <tr><td class="flag">--control-port &lt;n&gt;</td><td>Turns on the control API on <code class="inline">127.0.0.1</code>, for tests and <code class="inline">detour mcp</code>. Off by default — see <a href="#cli">CLI reference</a></td></tr>
             <tr><td class="flag">--allow-scripts</td><td>Actually runs a <code class="inline">script</code> rule's hooks. Off by default: without it a matching <code class="inline">script</code> rule is skipped with a warning — see <a href="#rules">Rule engine</a></td></tr>
             <tr><td class="flag">--script-timeout-ms &lt;ms&gt;</td><td>How long a <code class="inline">script</code> hook may run before its exchange is forwarded untouched (default <code class="inline">5000</code>)</td></tr>
-            <tr><td class="flag">--allow-external-script-paths</td><td>Lets a rule's <code class="inline">script.path</code>/<code class="inline">mock.bodyFile</code>/<code class="inline">mock.bodyDir</code> point outside the rules file's own directory. Off by default — see <a href="#rules">Rule engine</a></td></tr>
+            <tr><td class="flag">--allow-external-script-paths</td><td>Lets a rule's <code class="inline">script.path</code>/<code class="inline">mock.bodyFile</code>/<code class="inline">mock.bodyDir</code>/<code class="inline">body.setFile</code> point outside the rules file's own directory. Off by default — see <a href="#rules">Rule engine</a></td></tr>
           </tbody>
         </table>
       </div>
@@ -929,7 +929,7 @@ detour start --rules rules.json    <span class="tok-com"># start with rules appl
     <span class="tok-key">"request"</span>:  { <span class="tok-key">"headers"</span>: { <span class="tok-key">"set"</span>: { <span class="tok-str">"X-Debug"</span>: <span class="tok-str">"1"</span> }, <span class="tok-key">"remove"</span>: [<span class="tok-str">"X-Legacy"</span>] }, <span class="tok-key">"query"</span>: { <span class="tok-key">"set"</span>: { <span class="tok-str">"cache"</span>: <span class="tok-str">"false"</span> } } },
     <span class="tok-key">"response"</span>: { <span class="tok-key">"status"</span>: <span class="tok-num">503</span>, <span class="tok-key">"body"</span>: { <span class="tok-key">"merge"</span>: { <span class="tok-key">"maintenance"</span>: <span class="tok-num">true</span> } } } } }</pre>
       </div>
-      <p class="muted"><code class="inline">request</code> and <code class="inline">response</code> are independent — include either one, or both. A body rewrite takes exactly one of <code class="inline">set</code> (replace the body outright), <code class="inline">replace</code> (sequential string/regex find-and-replace), or <code class="inline">merge</code> (a JSON Merge Patch: each key overwrites the same key in the body, and a <code class="inline">null</code> value deletes that key).</p>
+      <p class="muted"><code class="inline">request</code> and <code class="inline">response</code> are independent — include either one, or both. A body rewrite takes exactly one of <code class="inline">set</code> (replace the body outright), <code class="inline">setFile</code> (replace it with a local file's contents, read again on every request — the request still reaches the real server, and its status/headers are kept), <code class="inline">replace</code> (sequential string/regex find-and-replace), or <code class="inline">merge</code> (a JSON Merge Patch: each key overwrites the same key in the body, and a <code class="inline">null</code> value deletes that key).</p>
 
       <h3><span class="status-chip s5">breakpoint</span> Pause and edit live</h3>
       <p>Stops a matching exchange mid-flight for the dashboard's breakpoint editor.
@@ -962,7 +962,7 @@ detour start --rules rules.json    <span class="tok-com"># start with rules appl
         <code class="inline">detour</code> process's own permissions — anything that code can do, so can whoever
         gets a rule into <code class="inline">rules.json</code>. That is why execution is off until you pass
         <code class="inline">--allow-scripts</code>, and why the dashboard can't add or repoint one. To bound it further, <code class="inline">script.path</code>,
-        <code class="inline">mock.bodyFile</code> and <code class="inline">mock.bodyDir</code> all resolve relative to <code class="inline">rules.json</code>'s
+        <code class="inline">mock.bodyFile</code>, <code class="inline">mock.bodyDir</code> and <code class="inline">body.setFile</code> all resolve relative to <code class="inline">rules.json</code>'s
         own directory and are <strong>rejected</strong> if they'd land outside it — an absolute path or a
         <code class="inline">../</code> traversal included — so a rules file can't point either at, say,
         <code class="inline">~/.detour/certs/keys/ca.private.key</code>. Pass

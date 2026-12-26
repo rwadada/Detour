@@ -41,7 +41,8 @@ function assertContained(root: string, resolved: string, relativePath: string, f
 }
 
 /**
- * Resolves a rules.json-relative path (`script.path`/`mock.bodyFile`)
+ * Resolves a rules.json-relative path (`script.path`/`mock.bodyFile`/
+ * `rewrite`'s `body.setFile`)
  * against `basePath` (the directory rules.json lives in) and rejects
  * anything that escapes it — an absolute path, `../` traversal, etc. —
  * unless `allowExternal` is set (issue #98's `--allow-external-script-paths`

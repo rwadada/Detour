@@ -245,6 +245,8 @@ export interface BodyReplace {
 
 export interface BodyRewrite {
   set?: unknown;
+  /** Path to a local file (relative to rules.json) whose contents replace the body. The request still goes upstream. */
+  setFile?: string;
   replace?: BodyReplace[];
   merge?: unknown;
 }

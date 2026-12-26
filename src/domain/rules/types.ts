@@ -65,13 +65,27 @@ export interface BodyReplace {
 }
 
 /**
- * Rewrites a request/response body. Steps combine as: `set` (if present) replaces
- * the body outright and skips the rest; otherwise `replace` runs first, then
- * `merge` is applied to the result.
+ * Rewrites a request/response body. Steps combine as: `setFile` or `set` (if
+ * present) replaces the body outright and skips the rest; otherwise `replace`
+ * runs first, then `merge` is applied to the result.
  */
 export interface BodyRewrite {
   /** Replaces the whole body. Objects/arrays are JSON-serialized; strings are sent verbatim. Wins over `replace`/`merge`. */
   set?: unknown;
+  /**
+   * Replaces the whole body with a local file's bytes ("map local"), read
+   * fresh on every matching exchange so an edit to the file applies to the
+   * very next request without touching rules.json. Resolved relative to
+   * rules.json, with the same containment as `mock.bodyFile` (see
+   * `resolveRulePath`). Unlike a `mock`, the request still goes upstream:
+   * the response keeps upstream's status/headers (override them with
+   * `response.status`/`response.headers` in the same rule), minus
+   * `Content-Length`/`Content-Encoding`, which no longer describe the file.
+   * Can't be combined with `set`; like `set`, wins over `replace`/`merge`.
+   * If the file can't be read, the body passes through unchanged and a
+   * `RULE_REWRITE_ERROR` is reported.
+   */
+  setFile?: string;
   /** Sequential find/replace passes applied to the body as text. */
   replace?: BodyReplace[];
   /**

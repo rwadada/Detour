@@ -56,6 +56,37 @@ describe('validateRulesData', () => {
     expect(result.errors.some((e) => e.includes('duplicate rule name'))).toBe(true);
   });
 
+  it('accepts a rewrite body.setFile on either side', () => {
+    const result = validateRulesData({
+      rules: [
+        baseRule({
+          action: {
+            type: 'rewrite',
+            request: { body: { setFile: 'req.json' } },
+            response: { body: { setFile: 'fixtures/res.json' } },
+          },
+        }),
+      ],
+    });
+    expect(result.errors).toEqual([]);
+  });
+
+  it('rejects an empty rewrite body.setFile', () => {
+    const result = validateRulesData({
+      rules: [baseRule({ action: { type: 'rewrite', response: { body: { setFile: '' } } } })],
+    });
+    expect(result.valid).toBe(false);
+  });
+
+  it('rejects a rewrite body with both set and setFile', () => {
+    const result = validateRulesData({
+      rules: [baseRule({ action: { type: 'rewrite', response: { body: { set: 'x', setFile: 'x.json' } } } })],
+    });
+    expect(result.errors.some((e) => e.includes('action.response.body.set and action.response.body.setFile'))).toBe(
+      true,
+    );
+  });
+
   it('accepts a mock bodyDir with a bodyDirPrefix', () => {
     const result = validateRulesData({
       rules: [baseRule({ action: { type: 'mock', bodyDir: 'fixtures/api', bodyDirPrefix: '/v1/' } })],
