@@ -1,5 +1,30 @@
 # Changelog
 
+## [2.8.0](https://github.com/rwadada/Detour/compare/v2.7.0...v2.8.0) (2026-12-26)
+
+
+### Features
+
+* **control:** export the filtered exchanges as HAR with GET /exchanges?format=har ([4d9594c](https://github.com/rwadada/Detour/commit/4d9594cdfa7d7d14ada287f4ae81aa75214cdfb2))
+* **control:** export the filtered exchanges as HAR with GET /exchanges?format=har ([970f5f4](https://github.com/rwadada/Detour/commit/970f5f4a372600d690776e31eb8a06288391d14a))
+* **rules:** map a local folder to a URL path with mock bodyDir ([44ff516](https://github.com/rwadada/Detour/commit/44ff516507dcf71c1570666339f55edde2b0a6d5))
+* **rules:** map a local folder to a URL path with mock bodyDir ([30372a1](https://github.com/rwadada/Detour/commit/30372a1de4c6eb783c9ae885556a5e4c125c6b07))
+* **rules:** serve a local file as a rewrite body with body.setFile ([74df864](https://github.com/rwadada/Detour/commit/74df86455746334448caffdc4d7dceb361bb1ca7))
+* **rules:** serve a local file as a rewrite body with body.setFile ([c5e0662](https://github.com/rwadada/Detour/commit/c5e0662681b559581bce18826b9c58c1ab7e5485))
+
+
+### Bug Fixes
+
+* **ci:** install npm 11 on Node 22.12.0 jobs and fix the lockfile for the dependency bump ([fadfc6a](https://github.com/rwadada/Detour/commit/fadfc6a935f5a1d1e5ec0cecea0e05d8e22bd86c))
+* **dashboard:** keep the inspector panel scrollable to the end ([39e79a2](https://github.com/rwadada/Detour/commit/39e79a2a806e2dc3ec2069b500bb1328b1d4b23e))
+* **dashboard:** keep the inspector panel scrollable to the end ([bfb673b](https://github.com/rwadada/Detour/commit/bfb673b0fb1bc1e97905e423b1ee04907c3c060c))
+* **proxy:** drop a request's Content-Encoding when its body comes from setFile ([18121dd](https://github.com/rwadada/Detour/commit/18121ddcd1106bae60e1175491eb4b8be7471f5e))
+
+
+### Performance Improvements
+
+* **control:** decode HAR bodies with Buffer, and keep the listing's own order ([64afe20](https://github.com/rwadada/Detour/commit/64afe20196c76f50394bf79096821934a45e876e))
+
 ## [2.7.0](https://github.com/rwadada/Detour/compare/v2.6.0...v2.7.0) (2026-12-13)
 
 
