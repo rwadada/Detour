@@ -11,8 +11,7 @@ import { splitGrpcFrames } from './grpcFraming';
  * tabs, each with its own `decodeGrpcBody` call).
  */
 export type GrpcBodyDecodeResult =
-  | { kind: 'unavailable'; reason: string }
-  | { kind: 'decoded'; frames: GrpcDecodedFrame[]; framesTruncated: boolean };
+  { kind: 'unavailable'; reason: string } | { kind: 'decoded'; frames: GrpcDecodedFrame[]; framesTruncated: boolean };
 
 /**
  * Orchestrates decoding one direction of a gRPC exchange's body for

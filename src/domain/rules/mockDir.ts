@@ -8,8 +8,7 @@
 
 /** Where a request path points under `bodyDir`, or why it can't point anywhere. */
 export type DirLookup =
-  | { ok: true; segments: string[]; isDirectoryRequest: boolean }
-  | { ok: false; status: 400 | 404; reason: string };
+  { ok: true; segments: string[]; isDirectoryRequest: boolean } | { ok: false; status: 400 | 404; reason: string };
 
 /** Normalizes `bodyDirPrefix` to start and end with "/" (so "/v1" and "/v1/" mean the same thing). */
 function normalizePrefix(prefix: string | undefined): string {
