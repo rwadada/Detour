@@ -1,7 +1,7 @@
 {
   "name": "@rwadada/detour",
   "version": "2.8.0",
-  "description": "A terminal-first, lightweight HTTP debugging proxy for mobile and web, with a real-time web dashboard.",
+  "description": "An HTTP(S) debugging proxy your coding agent can read: mobile and web traffic in a real-time web dashboard, readable by Claude Code, Cursor and other MCP clients.",
   "homepage": "https://detour.rwadada.com/",
   "repository": {
     "type": "git",
@@ -22,7 +22,11 @@
     "http2",
     "websocket",
     "cli",
-    "dashboard"
+    "dashboard",
+    "mcp",
+    "ai-agent",
+    "android",
+    "ios"
   ],
   "license": "Apache-2.0",
   "type": "commonjs",
