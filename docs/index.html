@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Detour</title>
-<meta name="description" content="A terminal-first HTTP debugging proxy with a real-time web dashboard — install, dashboard, rule engine, setup, and CLI docs.">
+<meta name="description" content="An HTTP(S) debugging proxy your coding agent can read: live mobile and web traffic in a browser dashboard, readable by Claude Code, Cursor and other MCP clients. Install, dashboard, rule engine, setup, and CLI docs.">
 <style>
   :root {
     --bg: #f3f1ec;
@@ -625,10 +625,10 @@
     <!-- ============ 01 OVERVIEW ============ -->
     <section class="page" id="page-overview" data-title="Overview">
       <div class="eyebrow">Detour · HTTP debugging proxy</div>
-      <h1>See what your app actually talks to.</h1>
-      <p class="lede">A terminal-first HTTP(S) debugging proxy for mobile and web, with a real-time browser
-        dashboard alongside it. Point a client at Detour, and every request it makes — encrypted or not —
-        shows up live, inspectable, and editable.</p>
+      <h1>An HTTP(S) debugging proxy your coding agent can read.</h1>
+      <p class="lede">Point a phone, a simulator, a browser or a CI job at Detour, and every request it makes,
+        HTTPS included, shows up live in a web dashboard. Run <code class="inline">detour mcp</code>, and
+        Claude Code, Cursor or any other MCP client can search and read that same traffic while it debugs.</p>
 
       <div class="hero-diagram" aria-hidden="true">
         <span class="node">📱 client</span>
@@ -654,18 +654,18 @@
         in a browser tab it opens for you.</p>
 
       <div class="grid-2">
+        <div class="feature-card"><h3><span class="dot"></span>Readable by coding agents</h3><p><code class="inline">detour mcp</code> lets Claude Code, Cursor and other MCP clients search and read the captured traffic while they debug — read only, with credentials redacted. See <a href="#cli">CLI reference</a>.</p></div>
         <div class="feature-card"><h3><span class="dot"></span>Streams, doesn't buffer</h3><p>Bodies are throttled and forwarded chunk by chunk as they arrive, so a slow-connection simulation behaves like a slow connection, not like a fast one that pauses. Large downloads don't sit in memory waiting to be complete.</p></div>
         <div class="feature-card"><h3><span class="dot"></span>Declarative rules</h3><p>Mock, route, rewrite, breakpoint, or run a JS hook — all from one <code class="inline">rules.json</code>, hot-reloaded the moment you save it.</p></div>
         <div class="feature-card"><h3><span class="dot"></span>Live dashboard</h3><p>Every exchange streams in over WebSocket as it happens. Filter, inspect, diff two requests, replay one, or pause it mid-flight.</p></div>
         <div class="feature-card"><h3><span class="dot"></span>Setup that's actually automated</h3><p><code class="inline">detour setup</code> trusts the CA cert and points the system proxy at itself for mac/Android/iOS Simulator/Linux — no more hand-copying certificates.</p></div>
         <div class="feature-card"><h3><span class="dot"></span>Usable from CI</h3><p><code class="inline">detour test</code> asserts on the traffic a command produced — missing auth headers, PII leaking to a third party, p95 latency. <code class="inline">detour record</code>/<code class="inline">serve</code> freeze a real backend into replayable fixtures.</p></div>
-        <div class="feature-card"><h3><span class="dot"></span>Readable by coding agents</h3><p><code class="inline">detour mcp</code> lets Claude Code, Cursor and other MCP clients search and read the captured traffic while they debug — read only, with credentials redacted. See <a href="#cli">CLI reference</a>.</p></div>
       </div>
 
       <h2>Quickstart</h2>
       <p class="muted">Requires Node 22.12 or newer. Detour itself runs on macOS, Linux, and Windows.</p>
       <div class="code-block">
-        <div class="code-head"><span>terminal</span><button class="copy" data-copy="brew tap rwadada/detour&#10;brew install detour&#10;detour start">copy</button></div>
+        <div class="code-head"><span>terminal</span><button class="copy" data-copy="brew tap rwadada/detour&#10;brew install detour&#10;detour start --control-port 0&#10;claude mcp add detour -- detour mcp --port 8080">copy</button></div>
         <pre><span class="tok-com"># install (Homebrew tap, self-contained build)</span>
 brew tap rwadada/detour
 brew install detour
@@ -673,8 +673,11 @@ brew install detour
 <span class="tok-com"># or run directly via npx (no global install needed)</span>
 npx @rwadada/detour start
 
-<span class="tok-com"># run it</span>
-detour start</pre>
+<span class="tok-com"># run it (--control-port 0 lets detour mcp connect; leave it off if you don't need it)</span>
+detour start --control-port 0
+
+<span class="tok-com"># let your coding agent read the traffic (Claude Code shown)</span>
+claude mcp add detour -- detour mcp --port 8080</pre>
       </div>
       <p class="muted">The dashboard opens automatically at <code class="inline">http://localhost:9080</code>. Point any HTTP(S) client at <code class="inline">localhost:8080</code> and watch its traffic show up live.</p>
     </section>

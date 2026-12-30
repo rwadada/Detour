@@ -11,7 +11,15 @@
 [![CI](https://github.com/rwadada/Detour/actions/workflows/pr.yml/badge.svg)](https://github.com/rwadada/Detour/actions/workflows/pr.yml)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Donate-yellow.svg)](https://buymeacoffee.com/rwadada)
 
-A terminal-first, lightweight HTTP debugging proxy for mobile and web, with a real-time web dashboard.
+**An HTTP(S) debugging proxy your coding agent can read.**
+
+Point a phone, a simulator, a browser or a CI job at Detour, and every request it makes, HTTPS included, shows up live in a web dashboard. Run `detour mcp`, and Claude Code, Cursor or any other MCP client can search and read that same traffic while it debugs, so "why does this request fail?" is answered from the real request and response instead of a guess.
+
+- **Agents read the real traffic.** `detour mcp` gives your coding agent tools to search captured exchanges, open one in full and diff two of them. It only reads, and credentials are redacted before anything reaches the agent. [How it works →](#detour-mcp-letting-a-coding-agent-read-the-traffic)
+- **Devices set up in one command.** `detour setup --target android|ios|mac` trusts Detour's CA certificate and points the proxy at it: on an Android device over `adb`, on every booted iOS Simulator, and on macOS. No hand-copied certificates.
+- **The same traffic, checked in CI.** `detour test -- npm run e2e` runs your tests through a fresh proxy and asserts on what they sent: missing auth headers, PII going to third parties, P95 latency.
+
+Terminal-first and lightweight: no native dependencies, one CLI, and the dashboard opens in your browser.
 
 - **Website & Documentation**: [detour.rwadada.com](https://detour.rwadada.com/)
 - **Technical Article**: [rwadada.com - Detour Network Debug Tool](https://rwadada.com/#Route.TechArticle/DetourNetworkDebugTool202609)
@@ -23,14 +31,36 @@ A terminal-first, lightweight HTTP debugging proxy for mobile and web, with a re
 
 ---
 
+## Quick Start
+
+```bash
+# 1. Install via Homebrew (or: npm install -g @rwadada/detour, Node 22.12+)
+brew tap rwadada/detour && brew install detour
+
+# 2. Start the proxy on :8080 and the web dashboard on :9080 (opens in your browser).
+#    --control-port 0 lets `detour mcp` connect; leave it off if you don't need it.
+detour start --control-port 0
+
+# 3. In another terminal, point your target at it: CA certificate and proxy in one step
+detour setup --target android   # or: --target ios (booted Simulators), --target mac
+
+# 4. Let your coding agent read the traffic (Claude Code shown; other MCP clients below)
+claude mcp add detour -- detour mcp --port 8080
+```
+
+Just trying it out? `npx @rwadada/detour start` runs it without installing. Other MCP clients take the same command in their config; see [`detour mcp`](#detour-mcp-letting-a-coding-agent-read-the-traffic).
+
+---
+
 ## Features at a Glance
 
+- **Readable by Coding Agents (`detour mcp`)** — A read-only MCP server on stdio: Claude Code, Cursor and other MCP clients can check status, search exchanges with the dashboard's filter language, read one in full and compare two. Credentials are redacted by default.
 - **Terminal-First & Ultra-Lightweight** — Boots in milliseconds with zero native C/C++ dependencies. Streamlined CLI with a zero-config real-time web dashboard.
 - **Automated Environment Setup (`detour setup`)** — Trust CA certs and configure proxies on macOS, iOS Simulators, Android devices (ADB or camera QR code), and Linux with a single command.
 - **Modern Protocols: HTTP/2 & gRPC** — Full HTTP/2 ALPN negotiation across client and upstream legs. Native gRPC (`application/grpc*`) frame decoding with custom `.proto` schemas.
 - **CI & Communication Contract Tests (`detour test`)** — Assert against real captured traffic in CI pipelines: verify headers, detect PII leaks (email, credit card, SSN), and validate P95 latency budgets.
 - **Record & Mock Server (`detour record` / `detour serve`)** — Capture live API traffic as portable JSON fixtures and replay them as a deterministic standalone HTTP mock server.
-- **Declarative Rule Engine** — Mock endpoints, redirect routes, rewrite headers/bodies (with JSON Merge Patch support), pause at breakpoints, or extend via CommonJS scripts.
+- **Declarative Rule Engine** — Mock endpoints (inline, or from a local file or folder: "Map Local"), redirect routes, rewrite headers/bodies (with JSON Merge Patch support), pause at breakpoints, or extend via CommonJS scripts.
 - **Network Condition Simulation** — Simulate Slow 3G / Fast 3G, custom bandwidth limits, latency, packet loss, host blocklists, and host focus allowlists.
 - **Security-Minded** — LAN mode with scrypt-hashed proxy credentials and dashboard passwords, automatic local HTTPS dashboard certificates, mTLS client certs, and upstream TLS certificate inspection.
 
@@ -55,27 +85,6 @@ A terminal-first, lightweight HTTP debugging proxy for mobile and web, with a re
 - [Rule Engine (`rules.json`)](#rule-engine-rulesjson)
 - [Performance Benchmarks](#performance-npm-run-bench-issue-163)
 - [Development Checks](#checks)
-
----
-
-## Quick Start
-
-```bash
-# 1a. Install via Homebrew (recommended)
-brew tap rwadada/detour && brew install detour
-
-# 1b. Or run directly via npx / install globally with npm
-npx @rwadada/detour start
-# npm install -g @rwadada/detour
-
-# 2. Start proxy on :8080 and web dashboard on :9080 (auto-opens in browser)
-detour start
-
-# 3. In another terminal, configure your target environment automatically
-detour setup --target mac        # Trusts CA in Keychain and points system proxy
-# or: detour setup --target ios       # Trusts CA on all booted iOS Simulators
-# or: detour setup --target android   # Pushes cert via ADB or serves QR code for camera scan
-```
 
 ---
 
